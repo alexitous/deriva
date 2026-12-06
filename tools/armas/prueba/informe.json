@@ -1,0 +1,47 @@
+{
+ "calidad": "final",
+ "segundos": 2314,
+ "tiempos": {
+  "geometria": 3,
+  "uv": 12,
+  "horneado": 690,
+  "texturas": 697,
+  "glb": 698,
+  "renders": 2314
+ },
+ "triangulos": {
+  "cuerpo": 37866,
+  "cargador": 1252,
+  "palanca": 620,
+  "gatillo": 484,
+  "total": 40222
+ },
+ "texturas_bytes": {
+  "fusil_col.webp": 326604,
+  "fusil_emi.webp": 8478,
+  "fusil_nor.webp": 145044,
+  "fusil_orm.webp": 217112
+ },
+ "glb_bytes": 2425620,
+ "ocupacion_uv": 0.437,
+ "texeles_mm_visibles": 1.97,
+ "largo_m": 0.906,
+ "puntos": {
+  "boca": [
+   0.0,
+   0.0908,
+   -0.6562
+  ],
+  "mira": [
+   0.0,
+   0.1688,
+   -0.0495
+  ],
+  "mano": [
+   0.0,
+   0.0,
+   -0.0
+  ]
+ },
+ "errores": []
+}

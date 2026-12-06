@@ -1,0 +1,157 @@
+{
+  "version": 1,
+  "nombre": "Fusil de fusión M74-A Cerbero",
+  "modelo": "fusil.glb",
+  "notas": "Metros a escala real. Ejes del juego: cañón hacia -z, arriba +y, origen en la empuñadura (= punto mano). El GLB no lleva imágenes: el material \"fusil\" se monta con las texturas de abajo (flipY = false, UV0). orm: R oclusión, G rugosidad, B metal (convención glTF; aoMap usa también UV0). Normales OpenGL (verde arriba), tangentes incluidas en el GLB. emisivo en sRGB; emisión lineal = textura × intensidad_emisiva. Las posiciones de partes y puntos son relativas al nodo raíz \"fusil\".",
+  "largo_m": 0.906,
+  "caja": {
+    "min": [
+      -0.0302,
+      -0.0836,
+      -0.6562
+    ],
+    "max": [
+      0.0274,
+      0.1943,
+      0.2501
+    ]
+  },
+  "triangulos": {
+    "cuerpo": 37866,
+    "cargador": 1252,
+    "palanca": 620,
+    "gatillo": 484,
+    "total": 40222
+  },
+  "partes": {
+    "cuerpo": {
+      "nodo": "cuerpo",
+      "pivote": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "materiales": [
+        "fusil",
+        "cristal"
+      ]
+    },
+    "cargador": {
+      "nodo": "cargador",
+      "pivote": [
+        0.0,
+        0.0337,
+        -0.1605
+      ],
+      "extraccion": [
+        0,
+        -0.975,
+        -0.22
+      ],
+      "recorrido_m": 0.17,
+      "nota": "pivote en la boca del pozo; se saca hacia abajo"
+    },
+    "palanca": {
+      "nodo": "palanca",
+      "pivote": [
+        -0.024,
+        0.0892,
+        -0.2453
+      ],
+      "eje": [
+        0,
+        0,
+        1
+      ],
+      "recorrido_m": 0.022,
+      "nota": "desliza hacia atrás (+z) por la ranura del costado izquierdo"
+    },
+    "gatillo": {
+      "nodo": "gatillo",
+      "pivote": [
+        0.0,
+        0.0405,
+        -0.069
+      ],
+      "eje": [
+        1,
+        0,
+        0
+      ],
+      "giro_grados": -14,
+      "nota": "gira alrededor de x; con ángulo negativo la uña va hacia atrás (+z)"
+    }
+  },
+  "puntos": {
+    "boca": [
+      0.0,
+      0.0908,
+      -0.6562
+    ],
+    "mira": [
+      0.0,
+      0.1688,
+      -0.0495
+    ],
+    "mano": [
+      0.0,
+      0.0,
+      -0.0
+    ]
+  },
+  "materiales": {
+    "fusil": {
+      "color": "tex/fusil_col.webp",
+      "normal": "tex/fusil_nor.webp",
+      "orm": "tex/fusil_orm.webp",
+      "emisivo": "tex/fusil_emi.webp",
+      "canales_orm": {
+        "r": "oclusion",
+        "g": "rugosidad",
+        "b": "metal"
+      },
+      "intensidad_emisiva": 3.0,
+      "tam_color": 2048,
+      "tam_normal": 1024
+    },
+    "cristal": {
+      "color": [
+        0.8,
+        0.93,
+        0.9
+      ],
+      "opacidad": 0.16,
+      "rugosidad": 0.04,
+      "metal": 0.0,
+      "ior": 1.52,
+      "nota": "transparente, sin texturas; la retícula la dibuja el juego en el punto mira"
+    }
+  },
+  "pantalla": {
+    "uv": {
+      "abajo_izq": [
+        0.84796,
+        0.97739
+      ],
+      "abajo_der": [
+        0.80194,
+        0.97739
+      ],
+      "arriba_der": [
+        0.80184,
+        0.99057
+      ],
+      "arriba_izq": [
+        0.84786,
+        0.99057
+      ]
+    },
+    "digitos_horneados": "45",
+    "color_emision": [
+      0.05,
+      0.38,
+      1.0
+    ],
+    "nota": "esquinas de la pantalla en UV0 (glTF); se puede pintar encima un CanvasTexture"
+  }
+}
