@@ -1,0 +1,234 @@
+import './hud.css';
+import type { Juego, EventoJuego } from '../juego/juego';
+
+/** Segundos que dura cada efecto del HUD (en tiempo de juego, para que `?capture` los reproduzca). */
+const T_IMPACTO = 0.16;
+const T_DANO = 0.9;
+const T_AVISO = 2.6;
+const N_DANOS = 4;
+/** Fracción del cargador por debajo de la cual se avisa de recargar. */
+const CARGADOR_BAJO = 0.25;
+
+const $ = <T extends HTMLElement>(raiz: HTMLElement, sel: string) => raiz.querySelector(sel) as T;
+
+/** HUD de combate en DOM. Lee el estado de la partida en cada fotograma. */
+export class Hud {
+  readonly raiz: HTMLElement;
+  private readonly mira: HTMLElement;
+  private readonly trazos: HTMLElement[];
+  private readonly impacto: HTMLElement;
+  private readonly danos: HTMLElement[];
+  private readonly sangre: HTMLElement;
+  private readonly vida: HTMLElement;
+  private readonly vidaBarra: HTMLElement;
+  private readonly vidaNum: HTMLElement;
+  private readonly municion: HTMLElement;
+  private readonly arma: HTMLElement;
+  private readonly cargador: HTMLElement;
+  private readonly reserva: HTMLElement;
+  private readonly oleadaTitulo: HTMLElement;
+  private readonly oleadaSub: HTMLElement;
+  private readonly creditos: HTMLElement;
+  private readonly puntos: HTMLElement;
+  private readonly aviso: HTMLElement;
+  private readonly recarga: HTMLElement;
+  private readonly recargaTexto: HTMLElement;
+  private readonly recargaProg: HTMLElement;
+  private readonly recargaBarra: HTMLElement;
+
+  private tImpacto = -1e9;
+  private bajaImpacto = false;
+  private tSangre = -1e9;
+  private readonly tDanos: { t: number; angulo: number }[] = [];
+  private tAviso = -1e9;
+  private readonly cache = new Map<HTMLElement, string>();
+  private readonly estilos = new WeakMap<HTMLElement, Record<string, string>>();
+
+  constructor() {
+    const r = document.createElement('div');
+    r.id = 'hud';
+    r.hidden = true;
+    r.innerHTML = `
+      <div class="sangre"></div>
+      <div class="danos">${'<i></i>'.repeat(N_DANOS)}</div>
+      <div class="mira"><i class="c"></i><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
+      <div class="impacto"></div>
+      <div class="recarga"><span></span><div class="prog"><b></b></div></div>
+      <div class="aviso"></div>
+      <div class="oleada"><div class="titulo"></div><div class="sub"></div></div>
+      <div class="marcador"><span class="cr"></span> <span class="puntos tenue"></span></div>
+      <div class="inferior">
+        <div class="vida"><div class="num"></div><div class="barra"><b></b></div></div>
+        <div class="municion"><div class="arma"></div><span class="cargador"></span> <span class="reserva"></span></div>
+      </div>`;
+    document.body.append(r);
+    this.raiz = r;
+    this.mira = $(r, '.mira');
+    this.trazos = ['.t', '.b', '.l', '.r'].map((s) => $(this.mira, s));
+    this.impacto = $(r, '.impacto');
+    this.danos = [...r.querySelectorAll<HTMLElement>('.danos i')];
+    this.sangre = $(r, '.sangre');
+    this.vida = $(r, '.vida');
+    this.vidaBarra = $(r, '.vida .barra b');
+    this.vidaNum = $(r, '.vida .num');
+    this.municion = $(r, '.municion');
+    this.arma = $(r, '.municion .arma');
+    this.cargador = $(r, '.municion .cargador');
+    this.reserva = $(r, '.municion .reserva');
+    this.oleadaTitulo = $(r, '.oleada .titulo');
+    this.oleadaSub = $(r, '.oleada .sub');
+    this.creditos = $(r, '.marcador .cr');
+    this.puntos = $(r, '.marcador .puntos');
+    this.aviso = $(r, '.aviso');
+    this.recarga = $(r, '.recarga');
+    this.recargaTexto = $(r, '.recarga span');
+    this.recargaProg = $(r, '.recarga .prog');
+    this.recargaBarra = $(r, '.recarga .prog b');
+  }
+
+  /** Borra avisos y marcadores pendientes (partida nueva). */
+  limpiar(): void {
+    this.tImpacto = this.tSangre = this.tAviso = -1e9;
+    this.tDanos.length = 0;
+    this.texto(this.aviso, '');
+  }
+
+  /**
+   * `escalaMira`: píxeles CSS por unidad de tangente (para la dispersión). `moviendose`:
+   * el jugador se desplaza (el arma usa la dispersión de andando).
+   */
+  actualizar(juego: Juego, eventos: readonly EventoJuego[], tiempo: number, escalaMira: number, moviendose: boolean): void {
+    const p = juego.partida;
+    const visible = !!p && (juego.fase === 'jugando' || juego.fase === 'pausa');
+    this.raiz.hidden = !visible;
+    if (!p) return;
+    for (const e of eventos) this.evento(e, tiempo);
+    if (!visible) return;
+
+    const est = p.estado();
+    const arma = p.arsenal.actual;
+
+    // Mira: el hueco es la dispersión actual proyectada en pantalla.
+    const hueco = Math.max(4, Math.tan(arma.dispersionActual(moviendose)) * escalaMira) + 3;
+    const [t, b, l, r] = this.trazos;
+    this.estilo(t, 'top', `${-hueco - 8}px`);
+    this.estilo(b, 'top', `${hueco}px`);
+    this.estilo(l, 'left', `${-hueco - 8}px`);
+    this.estilo(r, 'left', `${hueco}px`);
+    this.mira.classList.toggle('fijado', !!p.punteria.objetivo);
+
+    const kImp = (tiempo - this.tImpacto) / T_IMPACTO;
+    this.estilo(this.impacto, 'opacity', kImp >= 0 && kImp < 1 ? String(1 - kImp * kImp) : '0');
+    this.impacto.classList.toggle('baja', this.bajaImpacto);
+
+    // Daño: arcos hacia el origen de cada golpe y un velo rojo en los bordes.
+    this.danos.forEach((el, i) => {
+      const d = this.tDanos[i];
+      const k = d ? (tiempo - d.t) / T_DANO : 1;
+      if (k >= 0 && k < 1) {
+        this.estilo(el, 'opacity', String(1 - k));
+        this.estilo(el, 'transform', `rotate(${d.angulo}rad)`);
+      } else this.estilo(el, 'opacity', '0');
+    });
+    const kS = (tiempo - this.tSangre) / 0.5;
+    const baja = est.vida / est.vidaMax;
+    const velo = Math.max(kS >= 0 && kS < 1 ? 0.8 * (1 - kS) : 0, baja < 0.3 ? 0.35 * (1 - baja / 0.3) : 0);
+    this.estilo(this.sangre, 'opacity', velo.toFixed(2));
+
+    this.texto(this.vidaNum, `${Math.ceil(est.vida)}`);
+    this.estilo(this.vidaBarra, 'width', `${(100 * baja).toFixed(1)}%`);
+    this.vida.classList.toggle('baja', baja < 0.3);
+
+    this.texto(this.arma, arma.datos.nombre);
+    this.texto(this.cargador, String(est.cargador));
+    this.texto(this.reserva, est.reserva === Infinity ? '/ ∞' : `/ ${est.reserva}`);
+    this.municion.classList.toggle('vacio', est.cargador === 0);
+
+    let aviso = '';
+    let alerta = false;
+    if (est.recargando) aviso = 'RECARGANDO';
+    else if (est.cargador === 0 && est.reserva === 0) { aviso = 'SIN MUNICIÓN · CAMBIA DE ARMA'; alerta = true; }
+    else if (est.cargador <= arma.capacidad * CARGADOR_BAJO) { aviso = 'RECARGA'; alerta = true; }
+    this.texto(this.recargaTexto, aviso);
+    this.recarga.classList.toggle('alerta', alerta);
+    this.estilo(this.recargaProg, 'display', est.recargando ? 'block' : 'none');
+    if (est.recargando) this.estilo(this.recargaBarra, 'width', `${(100 * arma.progresoRecarga).toFixed(0)}%`);
+
+    if (est.fase === 'oleada') {
+      this.texto(this.oleadaTitulo, `OLEADA ${est.oleada} / ${est.totalOleadas}`);
+      const n = est.enemigosVivos + est.enemigosPendientes;
+      const obj = juego.objetivoRestante >= 0 ? ` · OBJETIVO EXTERIOR ${Math.ceil(juego.objetivoRestante)} s` : '';
+      this.texto(this.oleadaSub, `${n} ${n === 1 ? 'HOSTIL' : 'HOSTILES'}${obj}`);
+    } else if (est.fase === 'preparacion' || est.fase === 'pausa') {
+      const sig = est.fase === 'preparacion' ? 1 : est.oleada + 1;
+      this.texto(this.oleadaTitulo, `OLEADA ${sig} / ${est.totalOleadas}`);
+      const n = est.enemigosVivos;
+      this.texto(this.oleadaSub, est.restante > 1e6
+        ? (n ? `${n} ${n === 1 ? 'HOSTIL' : 'HOSTILES'}` : 'EN ESPERA')
+        : `LLEGA EN ${Math.ceil(est.restante)} s`);
+    }
+    this.texto(this.creditos, `${est.creditos} CR`);
+    this.texto(this.puntos, `${est.puntuacion} PTS${est.multiplicador > 1 ? ` ×${est.multiplicador}` : ''}`);
+
+    const kA = (tiempo - this.tAviso) / T_AVISO;
+    this.estilo(this.aviso, 'opacity', kA >= 0 && kA < 1 ? String(Math.min(1, (1 - kA) * 4)) : '0');
+  }
+
+  private evento(e: EventoJuego, tiempo: number): void {
+    switch (e.tipo) {
+      case 'impacto':
+        if (e.objetivo) { this.tImpacto = tiempo; this.bajaImpacto = false; }
+        break;
+      case 'muerte':
+        this.tImpacto = tiempo;
+        this.bajaImpacto = true;
+        break;
+      case 'jugador_herido':
+        this.tSangre = tiempo;
+        this.tDanos.unshift({ t: tiempo, angulo: e.angulo });
+        this.tDanos.length = Math.min(this.tDanos.length, N_DANOS);
+        break;
+      case 'partida_inicio':
+        this.limpiar();
+        this.avisar(tiempo, 'PREPARADO', 'LOS DRONES ESTÁN EN CAMINO');
+        break;
+      case 'oleada_inicio':
+        this.avisar(tiempo, `OLEADA ${e.numero}`, `${e.total} HOSTILES DETECTADOS`);
+        break;
+      case 'pausa_inicio':
+        this.avisar(tiempo, 'OLEADA SUPERADA', `SIGUIENTE EN ${Math.round(e.segundos)} s`);
+        break;
+      case 'jefe':
+        this.avisar(tiempo, 'COLOSO DETECTADO', 'ATACA EL PUNTO DÉBIL DE LA ESPALDA', true);
+        break;
+      case 'objetivo_exterior':
+        this.avisar(tiempo, 'OBJETIVO EXTERIOR', 'EQUIPO DE APOYO EN CAMINO');
+        break;
+      case 'objetivo_auto':
+        this.avisar(tiempo, 'OBJETIVO CUMPLIDO', 'EL EQUIPO DE APOYO HA SELLADO LA BRECHA');
+        break;
+    }
+  }
+
+  private avisar(tiempo: number, titulo: string, sub: string, alerta = false): void {
+    this.tAviso = tiempo;
+    this.aviso.innerHTML = `${titulo}<small>${sub}</small>`;
+    this.aviso.classList.toggle('alerta', alerta);
+    this.cache.delete(this.aviso);
+  }
+
+  /** Solo toca el DOM si el valor cambia. */
+  private texto(el: HTMLElement, v: string): void {
+    if (this.cache.get(el) === v) return;
+    this.cache.set(el, v);
+    el.textContent = v;
+  }
+
+  private estilo(el: HTMLElement, prop: string, v: string): void {
+    let prev = this.estilos.get(el);
+    if (!prev) this.estilos.set(el, (prev = {}));
+    if (prev[prop] === v) return;
+    prev[prop] = v;
+    el.style.setProperty(prop, v);
+  }
+}

@@ -12,6 +12,8 @@ import { Vista } from './vista/vista';
 import { leerNivel } from './vista/calidad';
 import { pantallaCarga } from './vista/carga';
 import { PasoFijo } from './sim/pasofijo';
+import { EntradaCombate } from './entrada/combate';
+import { instalarCombate } from './juego/montaje';
 import { instalarLab } from './lab';
 
 const params = new URLSearchParams(location.search);
@@ -42,10 +44,15 @@ const [mundo] = await Promise.all([
 carga.ocultar();
 const jugador = new Jugador(mundo.crearCapsula(datos.inicio.pos));
 const entrada = new EntradaJugador();
+const combate = new EntradaCombate();
 const ajustes: Ajustes = instalarAjustes((a) => { jugador.balanceo = a.balanceo; });
-instalarTecladoRaton(entrada, lienzo, () => ajustes);
+instalarTecladoRaton(entrada, lienzo, () => ajustes, combate);
+// La partida (simulación, HUD, pantallas y vista provisional) vive en `juego/montaje.ts`.
+let friccion = () => 1;
 // Táctil y teclado conviven: el táctil solo se activa si el dispositivo tiene pantalla táctil.
-const tactil = hayTactil() || params.has('tactil') ? new Tactil(entrada, lienzo, () => ajustes) : null;
+const tactil = hayTactil() || params.has('tactil')
+  ? new Tactil(entrada, lienzo, () => ajustes, { combate, friccion: () => friccion() })
+  : null;
 const bucle = new PasoFijo();
 
 function reiniciar(): void {
@@ -56,9 +63,18 @@ function reiniciar(): void {
   tactil?.soltarTodo();
   jugador.yaw = entrada.yaw;
   jugador.pitch = 0;
+  combate.soltarTodo();
   bucle.reiniciar();
 }
 reiniciar();
+
+const combateJuego = instalarCombate({
+  datos, vista, jugador, entrada, combate, lienzo, captura,
+  tactil: tactil !== null,
+  ajustes: () => ajustes,
+  reiniciarJugador: reiniciar,
+});
+friccion = combateJuego.friccion;
 
 let fps = 0;
 /** Segundos de juego: animan luces y polvo (con `?capture` solo avanza con `lab.step`). */
@@ -67,10 +83,14 @@ let tiempo = 0;
 /** Avanza la simulación `dt` segundos con paso fijo. */
 function avanzar(dt: number): void {
   tiempo += dt;
-  bucle.avanzar(dt, (paso) => jugador.paso(paso, entrada));
+  bucle.avanzar(dt, (paso) => {
+    if (combateJuego.mueveJugador()) jugador.paso(paso, entrada);
+    combateJuego.paso(paso);
+  });
 }
 
 function dibujar(): void {
+  combateJuego.dibujar(tiempo);
   vista.render({ pos: jugador.ojos, yaw: jugador.yaw, pitch: jugador.pitch }, tiempo);
 }
 
@@ -92,7 +112,7 @@ addEventListener('keydown', (e) => { if (e.code === 'KeyF' && !e.repeat) lintern
 
 if (captura) {
   // Reloj manual: nada avanza hasta que `window.lab.step` lo pide.
-  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, linterna, fps: () => fps });
+  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar: combateJuego.reiniciarTodo, linterna, fps: () => fps, combate: combateJuego });
   dibujar();
 } else {
   let t0 = performance.now();
@@ -113,5 +133,5 @@ if (captura) {
     requestAnimationFrame(marco);
   };
   requestAnimationFrame(marco);
-  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, linterna, fps: () => fps });
+  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar: combateJuego.reiniciarTodo, linterna, fps: () => fps, combate: combateJuego });
 }

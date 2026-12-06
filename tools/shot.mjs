@@ -308,6 +308,161 @@ await ev(() => { lab.move(0, 0); lab.reset(); });
 // 20. Sin errores de consola.
 check('sin errores de consola', errores.length === 0, errores.join(' | '));
 
+
+// ───────────────────────── Combate (H1.5) ─────────────────────────
+// La partida solo arranca cuando se pide: todo lo anterior es paseo sin drones.
+const errAntes = errores.length;
+const P = () => ev(() => lab.partida());
+let pa = await ev(() => { lab.reset(); lab.step(1 / 60, 2); return lab.partida(); });
+check('combate: tras reset no hay partida ni drones (paseo)', pa.fase === 'paseo' && pa.drones === 0 && !pa.hud, `fase=${pa.fase}`);
+
+// C1. Disparar gasta munición y la recarga la repone. Se empieza con el fusil Cerbero y la pistola.
+pa = await ev(() => { lab.reset(); const r = lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.step(1 / 60, 40, false); return { ...lab.partida(), r }; });
+check('combate: empieza con el fusil (45) y la pistola', pa.arma === 'fusil' && pa.cargador === 45 && pa.armas.join() === 'pistola,fusil' && pa.fase === 'jugando', `${pa.arma} ${pa.cargador} [${pa.armas}]`);
+pa = await ev(() => { lab.disparar(true); lab.step(1 / 60, 30, false); lab.disparar(false); lab.step(1 / 60, 1, false); return lab.partida(); });
+const gastadas = 45 - pa.cargador;
+check('combate: disparar gasta munición', gastadas >= 4 && gastadas <= 6, `cargador=${pa.cargador}`);
+pa = await ev(() => { lab.recargar(); lab.step(1 / 60, 10, false); return lab.partida(); });
+check('combate: R recarga (estado recargando)', pa.recargando);
+pa = await ev(() => { lab.step(1 / 60, 150, false); return lab.partida(); });
+check('combate: la recarga repone el cargador desde la reserva', pa.cargador === 45 && pa.reserva === 135 - gastadas && !pa.recargando, `cargador=${pa.cargador} reserva=${pa.reserva}`);
+pa = await ev(() => { lab.arma(1); lab.step(1 / 60, 30, false); return lab.partida(); });
+check('combate: tecla de arma 1 saca la pistola', pa.arma === 'pistola' && pa.reserva === -1, pa.arma);
+await page.keyboard.press('Digit2');
+pa = await ev(() => { lab.step(1 / 60, 40, false); return lab.partida(); });
+check('combate: tecla 2 (teclado real) vuelve al fusil', pa.arma === 'fusil', pa.arma);
+
+// C2. Un dron aparecido delante muere a tiros y da créditos.
+const apuntarYDisparar = (pasos) => ev((n) => {
+  lab.disparar(true);
+  for (let i = 0; i < n; i++) {
+    const d = lab.partida().lista[0];
+    if (!d) break;
+    lab.apuntarA(...d.centro);
+    lab.step(1 / 60, 1, false);
+  }
+  lab.disparar(false);
+  lab.step(1 / 60, 1, false);
+  return lab.partida();
+}, pasos);
+pa = await ev(() => { lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.step(1 / 60, 40, false); lab.aparecer('reptador', 0, 0, -4); return lab.partida(); });
+check('combate: lab.aparecer pone un reptador', pa.enemigosVivos === 1 && pa.lista[0].tipo === 'reptador', JSON.stringify(pa.lista[0]?.centro));
+pa = await apuntarYDisparar(120);
+check('combate: el dron muere a tiros y da créditos', pa.enemigosVivos === 0 && pa.creditos > 0 && pa.puntuacion > 0, `vivos=${pa.enemigosVivos} creditos=${pa.creditos} puntos=${pa.puntuacion}`);
+
+// C3. Un dron que llega al jugador le quita vida (sin invulnerabilidad).
+pa = await ev(() => { lab.reset(); lab.empezar({ sinOleadas: true }); lab.aparecer('reptador', 0, 0, -2); lab.step(1 / 60, 240, false); return lab.partida(); });
+check('combate: un reptador que llega al jugador le quita vida', pa.vida < pa.vidaMax && pa.vida > 0, `vida=${pa.vida}`);
+pa = await ev(() => { lab.invulnerable(true); const v = lab.partida().vida; lab.step(1 / 60, 240, false); return { v, ...lab.partida() }; });
+check('combate: invulnerable no pierde vida', pa.vida >= pa.v, `${pa.v} → ${pa.vida}`);
+
+// C4. Con vida 0 sale la pantalla de derrota; reintentar reinicia todo.
+pa = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(false);
+  for (const [x, z] of [[0, -1.5], [1, -1.5], [-1, -1.5], [0.8, 0.5], [-0.8, 0.5], [0, -2.5]]) lab.aparecer('reptador', x, 0, z);
+  lab.disparar(true);
+  for (let i = 0; i < 60 * 40 && lab.partida().fase !== 'fin'; i++) lab.step(1 / 60, 1, false);
+  lab.disparar(false);
+  lab.step(1 / 60, 1);
+  return lab.partida();
+});
+const finVisible = await page.locator('#pantalla-fin').isVisible();
+check('combate: con vida 0 sale la pantalla de derrota', pa.fase === 'fin' && pa.vida === 0 && pa.pantalla === 'fin' && finVisible && pa.resultado && !pa.resultado.victoria, `fase=${pa.fase} vida=${pa.vida} pantalla=${pa.pantalla}`);
+const textoFin = await page.locator('#pantalla-fin').innerText();
+check('combate: la derrota muestra puntuación y mejor marca', /PUNTUACIÓN/.test(textoFin) && /MEJOR MARCA/.test(textoFin), textoFin.replace(/\s+/g, ' '));
+await shot('derrota');
+await page.locator('#reintentar').tap();
+pa = await ev(() => { lab.step(1 / 60, 1); return lab.partida(); });
+check('combate: reintentar reinicia todo', pa.fase === 'jugando' && pa.vida === 100 && pa.drones === 0 && pa.creditos === 0 && pa.puntuacion === 0 && pa.cargador === 45 && pa.reserva === 135 && pa.pantalla === null && pa.hud,
+  `fase=${pa.fase} vida=${pa.vida} drones=${pa.drones} cr=${pa.creditos} cargador=${pa.cargador}`);
+s = await ev(() => lab.state());
+check('combate: reintentar devuelve al jugador al inicio', cerca(s.pos[0], ix, 0.05) && cerca(s.pos[2], iz, 0.05), JSON.stringify(s.pos));
+pa = await ev(() => { lab.step(1 / 60, 60 * 12, false); return lab.partida(); });
+check('combate: tras reintentar llegan las oleadas', pa.faseOleadas === 'oleada' && pa.oleada === 1, `${pa.faseOleadas} ${pa.oleada}`);
+
+// C5. Botón táctil de disparo: dispara y arrastrar sobre él gira la vista.
+await ev(() => { lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.step(1 / 60, 40, false); });
+const bd = await caja('#tactil .boton.disparo');
+check('combate: botón de disparo grande abajo a la derecha', bd && bd.width >= 80 && bd.x + bd.width > 844 - 60 && bd.y + bd.height > 390 - 60, JSON.stringify(bd));
+const cx = bd.x + bd.width / 2, cy = bd.y + bd.height / 2;
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt(7, cx, cy)] });
+pa = await ev(() => { lab.step(1 / 60, 20, false); return lab.partida(); });
+check('combate: el botón táctil de disparo dispara', pa.cargador < 45, `cargador=${pa.cargador}`);
+const yawAntes = (await ev(() => lab.state())).yaw;
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [pt(7, cx - 40, cy)] });
+s = await ev(() => { lab.step(1 / 60, 2, false); return lab.state(); });
+check('combate: arrastrar sobre el botón de disparo gira la vista', s.yaw > yawAntes + 0.05, `${yawAntes.toFixed(2)} → ${s.yaw.toFixed(2)}`);
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+const c0 = (await ev(() => { lab.step(1 / 60, 2, false); return lab.partida(); })).cargador;
+pa = await ev(() => { lab.step(1 / 60, 20, false); return lab.partida(); });
+check('combate: al soltar el botón deja de disparar', pa.cargador === c0, `${c0} → ${pa.cargador}`);
+const br = await caja('#tactil .boton.recargar');
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt(8, br.x + br.width / 2, br.y + br.height / 2)] });
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+pa = await ev(() => { lab.step(1 / 60, 2, false); return lab.partida(); });
+check('combate: botón táctil de recargar', pa.recargando);
+const bw = await caja('#tactil .boton.arma');
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [pt(9, bw.x + bw.width / 2, bw.y + bw.height / 2)] });
+await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+pa = await ev(() => { lab.step(1 / 60, 2, false); return lab.partida(); });
+check('combate: botón táctil de cambiar de arma', pa.arma === 'pistola', pa.arma);
+
+// C6. Disparo automático (táctil, activado por defecto): solo dispara con un dron en la mira.
+pa = await ev(() => { lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.look(0, 0); lab.step(1 / 60, 60, false); return lab.partida(); });
+check('combate: disparo automático activado por defecto en táctil', pa.disparoAutomatico);
+check('combate: sin dron en la mira no dispara solo', pa.cargador === 45, `cargador=${pa.cargador}`);
+pa = await ev(() => { lab.aparecer('escupidor', 2.5, 0, -1.5); lab.look(Math.PI / 2, 0); lab.step(1 / 60, 30, false); return lab.partida(); });
+check('combate: con el dron fuera de la mira tampoco', pa.cargador === 45 && pa.enemigosVivos === 1, `cargador=${pa.cargador}`);
+pa = await ev(() => { for (let i = 0; i < 20; i++) { const d = lab.partida().lista[0]; if (!d) break; lab.apuntarA(...d.centro); lab.step(1 / 60, 1, false); } return lab.partida(); });
+check('combate: con un dron en la mira dispara solo', pa.cargador < 45, `cargador=${pa.cargador} objetivo=${pa.objetivo}`);
+check('combate: la ayuda de puntería frena el giro sobre el dron', pa.objetivo === null || pa.friccion < 1, `friccion=${pa.friccion}`);
+await page.click('#ajustes-boton');
+await page.locator('#ajustes input[data-ajuste=disparoAuto]').evaluate((el) => { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); });
+await ev(() => document.querySelector('#ajustes-boton').click());
+pa = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.step(1 / 60, 40, false); lab.aparecer('escupidor', 0, 0, -6);
+  for (let i = 0; i < 30; i++) { const d = lab.partida().lista[0]; if (!d) break; lab.apuntarA(...d.centro); lab.step(1 / 60, 1, false); }
+  return { ...lab.partida(), guardado: JSON.parse(localStorage.getItem('deriva.ajustes')).disparoAuto };
+});
+check('combate: desactivar el disparo automático se guarda y deja de disparar solo', !pa.disparoAutomatico && pa.cargador === 45 && pa.guardado === false, `cargador=${pa.cargador} guardado=${pa.guardado}`);
+await ev(() => document.querySelector('#ajustes-boton').click());
+await page.locator('#ajustes input[data-ajuste=disparoAuto]').evaluate((el) => { el.checked = true; el.dispatchEvent(new Event('change', { bubbles: true })); });
+await ev(() => document.querySelector('#ajustes-boton').click());
+
+// C7. Presupuesto con 15 drones en pantalla (y linterna), y captura del combate con HUD.
+pa = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.teleport(0.3, 0, 2.5); lab.look(0, -0.06);
+  lab.step(1 / 60, 1); lab.step(1 / 60, 170, false); // el HUD ve el inicio y su aviso se apaga
+  const tipos = ['reptador', 'reptador', 'escupidor', 'reptador', 'coloso'];
+  let n = 0;
+  for (let i = 0; i < 15; i++) {
+    const z = -1.5 - Math.floor(i / 5) * 2.6 - (i % 2) * 0.6;
+    const x = -2.6 + (i % 5) * 1.3;
+    if (lab.aparecer(i === 7 ? 'coloso' : tipos[i % 4], x, 0, z)) n++;
+  }
+  return { n, ...lab.partida() };
+});
+check('combate: 15 drones a la vez', pa.n === 15 && pa.drones === 15, `aparecidos=${pa.n} drones=${pa.drones}`);
+let peorC = 0;
+for (const lint of [false, true]) {
+  s = await ev((l) => { lab.linterna(l); lab.teleport(0.3, 0, 2.5); lab.look(0, -0.06); lab.step(1 / 60, 1); return lab.state(); }, lint);
+  peorC = Math.max(peorC, s.drawCalls);
+}
+await ev(() => lab.linterna(false));
+check('combate: presupuesto de llamadas con 15 drones < 100', peorC > 0 && peorC < 100, `calls=${peorC} (sin drones ${peor.drawCalls})`);
+pa = await ev(() => {
+  lab.step(1 / 60, 40, false); // terminan de aparecer y empiezan a moverse
+  const d = lab.partida().lista.find((x) => x.tipo === 'escupidor') ?? lab.partida().lista[0];
+  lab.apuntarA(d.centro[0] + 0.05, d.centro[1], d.centro[2]);
+  lab.disparar(true); lab.step(1 / 60, 7); lab.step(1 / 60, 1); lab.disparar(false);
+  return lab.partida();
+});
+check('combate: HUD visible durante la partida', pa.hud && await page.locator('#hud').isVisible());
+await shot('combate');
+check('combate: sin errores de consola', errores.length === errAntes, errores.slice(errAntes).join(' | '));
+await ev(() => { lab.disparar(false); lab.reset(); });
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');

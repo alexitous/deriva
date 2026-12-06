@@ -73,13 +73,14 @@ export const ARMAS: Readonly<Record<ArmaId, DatosArma>> = {
   },
   fusil: {
     id: 'fusil',
-    nombre: 'Fusil de pulsos',
+    // M74-A «Cerbero»: el arma principal. Cargador de 45 y tres cargadores de reserva al empezar.
+    nombre: 'Fusil de fusión M74-A «Cerbero»',
     dano: 14,
     cadencia: 10,
     automatica: true,
-    cargador: 30,
-    reserva: 90,
-    reservaMax: 180,
+    cargador: 45,
+    reserva: 135,
+    reservaMax: 270,
     reservaInfinita: false,
     tiempoRecarga: 2.1,
     tiempoCambio: 0.5,

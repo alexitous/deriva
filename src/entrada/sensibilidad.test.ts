@@ -20,11 +20,18 @@ describe('sensibilidad', () => {
     const a = ajustesPorDefecto();
     a.sensibilidad.tactil = 2;
     a.balanceo = false;
+    a.disparoAuto = false;
     guardarAjustes(m, a);
     const b = cargarAjustes(m);
     expect(b.sensibilidad.tactil).toBe(2);
     expect(b.balanceo).toBe(false);
+    expect(b.disparoAuto).toBe(false);
     expect(radianesPorPixel(b, 'tactil')).toBeCloseTo(POR_DEFECTO.tactil * 2);
+  });
+
+  it('el disparo automático viene activado por defecto', () => {
+    expect(ajustesPorDefecto().disparoAuto).toBe(true);
+    expect(cargarAjustes(memoria(JSON.stringify({ balanceo: false }))).disparoAuto).toBe(true);
   });
 
   it('ignora datos corruptos y limita los valores', () => {
