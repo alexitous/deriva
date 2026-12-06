@@ -135,5 +135,6 @@ Se actualiza al cerrar cada tarea.
 - H0.5 — hecha y fusionada
 - H0.3 — hecha y fusionada
 - H0.4 — a la espera de H0.2
-- H1.1, H1.3 — en curso (adelantadas; son simulación pura y no chocan con H0)
+- H1.1 — hecha y fusionada (sin conectar al juego)
+- H1.3 — en curso (adelantadas; son simulación pura y no chocan con H0)
 - Resto de H1 a H5 — pendientes
