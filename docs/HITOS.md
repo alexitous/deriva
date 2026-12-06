@@ -46,6 +46,12 @@ el nivel visual convence antes de construir el resto.
   resolución adaptativa.
 - **H0.6 Integración y publicación** — Orquestador
   Fusión, verificación, capturas, repositorio y enlace.
+- **H0.7 Segunda pasada visual del nivel** — Opus (pedida por Alex tras probar H0)
+  Sala amueblada y mejor iluminada, variación y desgaste en paneles, biseles, suciedad,
+  sondas HDR, datos de luces y lightmap aparte para la luminaria averiada.
+- **H0.8 Segunda pasada visual del render** — Opus (depende de H0.7)
+  Sondas HDR con paralaje, luces desde los datos, linterna sin aro, brillo de la baliza
+  en el techo, materiales menos plásticos.
 
 ## H1 — Disparo
 
@@ -53,8 +59,10 @@ Objetivo: un arma, un enemigo, daño y HUD.
 
 - **H1.1 Simulación de armas** — Sonnet. Adelantada a H0. Fusil de pulsos: cadencia, cargador, recarga,
   dispersión, impacto por rayo. Módulo puro con tests.
-- **H1.2 Arma en primera persona** — Opus. Modelo del fusil en Blender, balanceo al andar,
-  retroceso, fogonazo con luz, animación de recarga.
+- **H1.2a Fusil: modelo** — Opus. Adelantada. Modelo detallado en Blender con texturas
+  propias y partes separadas para animar.
+- **H1.2b Fusil: montaje en primera persona** — Opus. Balanceo al andar, retroceso,
+  fogonazo con luz, animación de recarga.
 - **H1.3 Dron reptador: comportamiento y navegación** — Opus. Estados (aparecer,
   perseguir, atacar, morir), vida, daño, rejilla transitable y campo de flujo para 15
   drones. Puro con tests. Adelantada a H0 e incluye lo que era H2.5.
@@ -137,7 +145,9 @@ Se actualiza al cerrar cada tarea.
 - H0.5 — hecha y fusionada
 - H0.3 — hecha y fusionada
 - H0.4 — hecha y fusionada
-- H0.6 — publicada
+- H0.6 — publicada (https://alexitous.github.io/deriva/, 60 fps en el móvil de Alex)
+- H0.7, H1.2a — en curso
+- H0.8 — a la espera de H0.7
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
