@@ -2,6 +2,8 @@ import type { EntradaJugador } from './entrada/entrada';
 import type { Tactil, TipoToque } from './entrada/tactil';
 import type { Jugador } from './jugador/jugador';
 import type { Vista } from './vista/vista';
+import type { NivelCalidad } from './vista/calidad';
+import type { EstadoNivel } from './vista/nivel';
 
 export interface EstadoLab {
   pos: [number, number, number];
@@ -15,9 +17,17 @@ export interface EstadoLab {
   vel: number;
   /** Entrada de movimiento que ve el jugador (suma de todas las fuentes). */
   mover: { x: number; z: number };
+  /** Llamadas de dibujo y triángulos del fotograma entero (sombras y posprocesado incluidos). */
   drawCalls: number;
   triangulos: number;
+  /** Solo la pasada principal de la escena. */
+  drawCallsEscena: number;
+  triangulosEscena: number;
   fps: number;
+  calidad: NivelCalidad;
+  /** Escalón de la calidad adaptativa (0 = alto). */
+  escalon: number;
+  linterna: boolean;
 }
 
 export interface Lab {
@@ -33,6 +43,13 @@ export interface Lab {
   teleport(x: number, y: number, z: number): void;
   reset(): void;
   state(): EstadoLab;
+  /** Fija el nivel de calidad (y lo devuelve); sin argumento solo lo consulta. */
+  calidad(nivel?: NivelCalidad): NivelCalidad;
+  linterna(on: boolean): boolean;
+  /** Qué se ha cargado del nivel: mallas, materiales, lightmap, sondas, texturas que fallaron. */
+  nivel(): EstadoNivel;
+  /** Ajuste fino de la imagen (ver `Vista.ajuste`); sin valor solo lo consulta. */
+  ajuste(nombre: string, valor?: number): number | null;
 }
 
 declare global {
@@ -47,6 +64,7 @@ interface Deps {
   avanzar(dt: number): void;
   dibujar(): void;
   reiniciar(): void;
+  linterna(on: boolean): void;
   fps(): number;
 }
 
@@ -102,8 +120,26 @@ export function instalarLab(d: Deps): void {
         mover: d.entrada.mover,
         drawCalls: i.llamadas,
         triangulos: i.triangulos,
+        drawCallsEscena: i.llamadasEscena,
+        triangulosEscena: i.triangulosEscena,
         fps: d.fps(),
+        calidad: d.vista.calidad(),
+        escalon: d.vista.escalon,
+        linterna: d.vista.linterna(),
       };
+    },
+    calidad(nivel) {
+      return d.vista.calidad(nivel);
+    },
+    linterna(on) {
+      d.linterna(on);
+      return d.vista.linterna();
+    },
+    nivel() {
+      return d.vista.estadoNivel();
+    },
+    ajuste(nombre, valor) {
+      return d.vista.ajuste(nombre, valor);
     },
   };
 }
