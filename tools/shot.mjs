@@ -8,7 +8,7 @@ import path from 'path';
 const ROOT = path.resolve('dist');
 const OUT = path.resolve('shots');
 fs.mkdirSync(OUT, { recursive: true });
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json' };
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.json': 'application/json', '.webp': 'image/webp', '.glb': 'model/gltf-binary' };
 const srv = http.createServer((q, r) => {
   let f = path.join(ROOT, decodeURIComponent(q.url.split('?')[0]));
   if (f.endsWith(path.sep) || f === ROOT) f = path.join(ROOT, 'index.html');
@@ -50,26 +50,94 @@ const [ix, iy, iz] = nivel.inicio.pos;
 check('empieza en inicio', cerca(s.pos[0], ix, 0.05) && cerca(s.pos[1], iy, 0.1) && cerca(s.pos[2], iz, 0.05), JSON.stringify(s.pos));
 check('yaw inicial', cerca(s.yaw, nivel.inicio.yaw, 1e-6));
 
-// 2. Capturas (sala y pasillo) y presupuesto de dibujo.
-await ev(() => { document.documentElement.classList.add('shot'); lab.teleport(3, 0, 2.5); lab.look(Math.PI / 4, -0.08); lab.step(1 / 60, 3); });
-await shot('sala');
-s = await ev(() => lab.state());
-check('presupuesto: llamadas de dibujo < 100', s.drawCalls > 0 && s.drawCalls < 100, `calls=${s.drawCalls}`);
-check('presupuesto: triángulos < 300000', s.triangulos > 0 && s.triangulos < 300000, `tris=${s.triangulos}`);
-await ev(() => { lab.teleport(0, 0, -4); lab.look(0, 0); lab.step(1 / 60, 3); });
-await shot('pasillo');
+// 2. El nivel bakeado carga entero: mallas, materiales con sus texturas, lightmap y sondas.
+const nv = await ev(() => lab.nivel());
+const nMat = Object.keys(nivel.materiales).length;
+check('nivel cargado', nv.cargado && nv.mallas > 0, `mallas=${nv.mallas} tris=${nv.triangulos}`);
+check('cada malla tiene su material de estacion.json', nv.sinMaterial.length === 0, nv.sinMaterial.join(', '));
+check('todos los materiales del JSON construidos', nv.materiales.length === nMat, `${nv.materiales.length}/${nMat}`);
+const incompletos = nv.materiales.filter((m) => !(m.color && m.normal && m.lightmap && m.reflejos)).map((m) => m.nombre);
+check('materiales con color, normal, lightmap y reflejos', incompletos.length === 0, incompletos.join(', '));
+const emisivos = Object.entries(nivel.materiales).filter(([, m]) => m.emisivo.some((v) => v > 0)).map(([n]) => n);
+check('emisivos según el JSON', emisivos.every((n) => nv.materiales.find((m) => m.nombre === n)?.emisivo), emisivos.join(','));
+check('lightmap presente', nv.lightmap);
+check('sondas de reflexión cargadas', nv.sondas === (nivel.sondas?.length ?? 0) && nv.sondas > 0, `sondas=${nv.sondas}`);
+check('sin texturas que falten', nv.fallidas.length === 0 && nv.texturas === 2 * nMat + 1, `texturas=${nv.texturas} fallidas=${nv.fallidas.join(', ')}`);
 
-// 3. Se mantiene sobre el suelo 5 s, también si cae desde arriba.
+// 3. Presupuesto de dibujo en el móvil (844 × 390) desde los puntos de las capturas, en alto y con linterna.
+// Cámaras de los renders de referencia de Blender (tools/nivel/estacion.py → camaras): ojo y punto mirado.
+const CAMARAS = {
+  sala: [[2.6, 1.65, 2.4], [-1.0, 1.3, -1.6]],
+  pasillo: [[0.3, 1.65, -3.6], [0.0, 1.35, -15.0]],
+  sala_inversa: [[-0.6, 1.65, -6.0], [0.6, 1.2, 2.5]],
+};
+const apuntar = ([o, m]) => {
+  const dx = m[0] - o[0], dy = m[1] - o[1], dz = m[2] - o[2];
+  return { pie: [o[0], o[1] - 1.65, o[2]], yaw: Math.atan2(-dx, -dz), pitch: Math.atan2(dy, Math.hypot(dx, dz)) };
+};
+const colocar = (pg, cam) => pg.evaluate((c) => { lab.teleport(...c.pie); lab.look(c.yaw, c.pitch); lab.step(1 / 60, 1); return lab.state(); }, apuntar(cam));
+let peor = { drawCalls: 0, triangulos: 0 };
+for (const lint of [false, true]) {
+  await ev((l) => lab.linterna(l), lint);
+  for (const cam of Object.values(CAMARAS)) {
+    s = await colocar(page, cam);
+    if (s.drawCalls > peor.drawCalls) peor = s;
+  }
+}
+await ev(() => lab.linterna(false));
+check('presupuesto: llamadas de dibujo < 100 (peor caso, con linterna y posprocesado)', peor.drawCalls > 0 && peor.drawCalls < 100, `calls=${peor.drawCalls} (escena ${peor.drawCallsEscena})`);
+check('presupuesto: triángulos < 300000', peor.triangulos > 0 && peor.triangulos < 300000, `tris=${peor.triangulos}`);
+
+// 4. Capturas a la altura de los ojos desde los puntos de los renders de referencia, con la misma
+// óptica (1280 × 720, 75° horizontales), en otra página para no tocar el viewport del móvil.
+const ref = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+ref.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`ref ${m.type()}: ${m.text()}`); });
+ref.on('pageerror', (e) => errores.push('ref ' + String(e)));
+ref.on('requestfailed', (r) => errores.push('ref petición fallida: ' + r.url()));
+await ref.goto(URL0 + '?capture&shot&fov=75', { waitUntil: 'commit', timeout: 90000 });
+await ref.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+const shotRef = (nombre) => ref.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 120000 });
+for (const [nombre, cam] of Object.entries(CAMARAS)) {
+  s = await colocar(ref, cam);
+  check(`captura ${nombre}: dentro del presupuesto`, s.drawCalls < 100 && s.triangulos < 300000, `calls=${s.drawCalls} tris=${s.triangulos}`);
+  await shotRef(nombre);
+}
+// Linterna: fondo del pasillo (la baliza roja y el foco sobre la puerta).
+s = await ref.evaluate(() => { lab.linterna(true); lab.teleport(0, 0, -11); lab.look(0.12, -0.1); lab.step(1 / 60, 1); return lab.state(); });
+check('linterna encendida (una luz más con sombras)', s.linterna && s.drawCalls < 100, `calls=${s.drawCalls}`);
+await shotRef('linterna');
+const sinLinterna = await ref.evaluate(() => { lab.linterna(false); lab.step(1 / 60, 1); return lab.state(); });
+check('la linterna se apaga y quita su pasada de sombras', !sinLinterna.linterna && sinLinterna.drawCalls < s.drawCalls, `${sinLinterna.drawCalls} < ${s.drawCalls}`);
+// Calidad baja: sin posprocesado ni sombras, con menos llamadas.
+const alto = await colocar(ref, CAMARAS.sala);
+s = await ref.evaluate(() => { const n = lab.calidad('bajo'); lab.step(1 / 60, 1); return { n, ...lab.state() }; });
+check('lab.calidad("bajo")', s.n === 'bajo' && s.calidad === 'bajo' && s.drawCalls < alto.drawCalls, `calls ${s.drawCalls} (alto ${alto.drawCalls})`);
+await shotRef('calidad_baja');
+s = await ref.evaluate(() => { lab.calidad('medio'); lab.step(1 / 60, 1); return lab.state(); });
+check('lab.calidad("medio")', s.calidad === 'medio' && s.escalon === 3, `escalon=${s.escalon}`);
+await ref.evaluate(() => { lab.calidad('alto'); lab.step(1 / 60, 1); });
+await ref.close();
+// La calidad también se elige por URL.
+const pc = await browser.newPage({ viewport: { width: 640, height: 360 } });
+pc.on('pageerror', (e) => errores.push('calidad ' + String(e)));
+await pc.goto(URL0 + '?capture&shot&calidad=bajo', { waitUntil: 'commit', timeout: 90000 });
+await pc.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+s = await pc.evaluate(() => { lab.step(1 / 60, 1); return lab.state(); });
+check('?calidad=bajo', s.calidad === 'bajo', s.calidad);
+await pc.close();
+await ev(() => document.documentElement.classList.remove('shot'));
+
+// 5. Se mantiene sobre el suelo 5 s, también si cae desde arriba.
 s = await ev(() => { lab.reset(); lab.step(1 / 60, 300, false); return lab.state(); });
 check('no se cae por el suelo en 5 s', cerca(s.pos[1], 0, 0.05) && s.enSuelo, `y=${s.pos[1].toFixed(3)}`);
 s = await ev(() => { lab.teleport(0, 1, 0); lab.step(1 / 60, 120, false); return lab.state(); });
 check('cae desde 1 m y aterriza', cerca(s.pos[1], 0, 0.05) && s.enSuelo, `y=${s.pos[1].toFixed(3)}`);
 
-// 4. Avanza al pulsar adelante (entrada programática: yaw 0 mira a -Z).
+// 6. Avanza al pulsar adelante (entrada programática: yaw 0 mira a -Z).
 s = await ev(() => { lab.reset(); lab.move(0, 1); lab.step(1 / 60, 30, false); lab.move(0, 0); return lab.state(); });
 check('avanza con adelante (lab.move)', s.pos[2] < iz - 1.5 && cerca(s.pos[0], ix, 0.05), JSON.stringify(s.pos.map((v) => +v.toFixed(2))));
 
-// 5. Avanza al pulsar W en el teclado real.
+// 7. Avanza al pulsar W en el teclado real.
 await ev(() => lab.reset());
 await page.keyboard.down('KeyW');
 await ev(() => lab.step(1 / 60, 30, false));
@@ -77,7 +145,7 @@ await page.keyboard.up('KeyW');
 s = await ev(() => lab.state());
 check('avanza con la tecla W', s.pos[2] < iz - 1.5, `z=${s.pos[2].toFixed(2)}`);
 
-// 6. No atraviesa paredes: oeste de la sala (x = -4), sur (z = 3) y fondo del pasillo (z = -15).
+// 8. No atraviesa paredes: oeste de la sala (x = -4), sur (z = 3) y fondo del pasillo (z = -15).
 s = await ev(() => { lab.reset(); lab.look(Math.PI / 2, 0); lab.move(0, 1); lab.step(1 / 60, 240, false); return lab.state(); });
 check('no atraviesa la pared oeste', s.pos[0] > -4 && s.pos[0] < -3.5, `x=${s.pos[0].toFixed(2)}`);
 s = await ev(() => { lab.reset(); lab.look(Math.PI, 0); lab.move(0, 1); lab.step(1 / 60, 120, false); return lab.state(); });
@@ -89,14 +157,14 @@ check('no atraviesa la pared del pasillo', s.pos[0] > 0.8 && s.pos[0] < 1.25, `x
 await ev(() => { lab.move(0, 0); lab.reset(); });
 
 
-// 7. Salto: sale del suelo y vuelve a él.
+// 9. Salto: sale del suelo y vuelve a él.
 await ev(() => { document.documentElement.classList.remove('shot'); lab.reset(); lab.step(1 / 60, 30, false); });
 s = await ev(() => { lab.jump(); lab.step(1 / 60, 15, false); return lab.state(); });
 check('salta: se separa del suelo', s.pos[1] > 0.3 && !s.enSuelo, `y=${s.pos[1].toFixed(2)}`);
 s = await ev(() => { lab.step(1 / 60, 90, false); return lab.state(); });
 check('salta: vuelve al suelo', cerca(s.pos[1], 0, 0.05) && s.enSuelo, `y=${s.pos[1].toFixed(3)}`);
 
-// 8. Correr es más rápido que andar (y acelera con suavidad, no de golpe).
+// 10. Correr es más rápido que andar (y acelera con suavidad, no de golpe).
 s = await ev(() => { lab.reset(); lab.move(0, 1); lab.step(1 / 60, 3, false); return lab.state(); });
 check('acelera con suavidad', s.vel > 0 && s.vel < 2, `vel=${s.vel.toFixed(2)}`);
 const andar = await ev(() => { lab.step(1 / 60, 60, false); return lab.state(); });
@@ -108,7 +176,7 @@ check('frena con suavidad', s.vel > 0.5, `vel=${s.vel.toFixed(2)}`);
 s = await ev(() => { lab.step(1 / 60, 60, false); return lab.state(); });
 check('se detiene', s.vel < 0.01, `vel=${s.vel.toFixed(3)}`);
 
-// 9. Agacharse baja los ojos y al soltar se levanta.
+// 11. Agacharse baja los ojos y al soltar se levanta.
 await ev(() => { lab.reset(); lab.step(1 / 60, 30, false); });
 const de_pie = await ev(() => lab.state());
 s = await ev(() => { lab.crouch(true); lab.step(1 / 60, 40, false); return lab.state(); });
@@ -118,7 +186,7 @@ check('agachado va más lento', agach.vel < 2.2, `vel=${agach.vel.toFixed(2)}`);
 s = await ev(() => { lab.move(0, 0); lab.crouch(false); lab.step(1 / 60, 60, false); return lab.state(); });
 check('se levanta al soltar', !s.agachado && cerca(s.ojos[1], 1.65, 0.05), `ojos=${s.ojos[1].toFixed(2)}`);
 
-// 10. Joystick táctil simulado: arriba mueve hacia delante; al máximo corre.
+// 12. Joystick táctil simulado: arriba mueve hacia delante; al máximo corre.
 await ev(() => { lab.reset(); lab.step(1 / 60, 10, false); });
 s = await ev(() => { lab.touch('down', 1, 100, 300); lab.touch('move', 1, 100, 270); lab.step(1 / 60, 60, false); return lab.state(); });
 check('joystick a medias mueve hacia delante', s.pos[2] < iz - 1 && !s.corriendo && s.vel > 1.5 && s.vel < 5, `z=${s.pos[2].toFixed(2)} vel=${s.vel.toFixed(2)}`);
@@ -131,7 +199,7 @@ check('joystick a la derecha mueve a la derecha', s.pos[0] > ix + 0.5, `x=${s.po
 s = await ev(() => { lab.touch('cancel', 1, 160, 300); lab.step(1 / 60, 1, false); return lab.state(); });
 check('pointercancel suelta el joystick', s.mover.x === 0 && s.mover.z === 0);
 
-// 11. Arrastre a la derecha gira la vista; el resto de la pantalla no mueve al jugador.
+// 13. Arrastre a la derecha gira la vista; el resto de la pantalla no mueve al jugador.
 s = await ev(() => { lab.reset(); lab.touch('down', 2, 600, 200); lab.touch('move', 2, 700, 160); lab.touch('up', 2, 700, 160); lab.step(1 / 60, 2, false); return lab.state(); });
 check('arrastre a la derecha gira a la derecha', s.yaw < -0.3, `yaw=${s.yaw.toFixed(2)}`);
 check('arrastre hacia arriba mira arriba', s.pitch > 0.1, `pitch=${s.pitch.toFixed(2)}`);
@@ -139,7 +207,7 @@ check('arrastrar la vista no mueve al jugador', s.mover.x === 0 && s.mover.z ===
 s = await ev(() => { lab.touch('down', 2, 600, 200); lab.touch('move', 2, 600, 5000); lab.touch('up', 2, 600, 5000); lab.step(1 / 60, 2, false); return lab.state(); });
 check('el pitch queda limitado a ±89°', cerca(s.pitch, -89 * Math.PI / 180, 1e-6), `pitch=${s.pitch.toFixed(2)}`);
 
-// 12. Dos dedos a la vez: joystick (izquierda) y vista (derecha).
+// 14. Dos dedos a la vez: joystick (izquierda) y vista (derecha).
 s = await ev(() => {
   lab.reset(); lab.look(0, 0);
   lab.touch('down', 1, 100, 300); lab.touch('down', 2, 600, 200);
@@ -155,7 +223,7 @@ s = await ev(() => { lab.touch('move', 2, 700, 200); lab.touch('up', 1, 100, 250
 check('un dedo ya levantado no gira la vista', s.yaw === y0 && s.mover.z === 0);
 await ev(() => { lab.touch('cancel', 1, 0, 0); lab.touch('cancel', 2, 0, 0); });
 
-// 13. Toques reales (CDP, varios dedos) llegan al lienzo y mueven al jugador.
+// 15. Toques reales (CDP, varios dedos) llegan al lienzo y mueven al jugador.
 await ev(() => lab.reset());
 const cdp = await page.context().newCDPSession(page);
 const pt = (id, x, y) => ({ id, x, y, radiusX: 5, radiusY: 5, force: 1 });
@@ -167,7 +235,7 @@ await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }
 s = await ev(() => { lab.step(1 / 60, 90, false); return lab.state(); });
 check('toques reales: al soltar se detiene', s.vel < 0.01);
 
-// 14. Botones DOM de saltar y agachar con puntero real.
+// 16. Botones DOM de saltar y agachar con puntero real.
 await ev(() => { lab.reset(); lab.step(1 / 60, 30, false); });
 const caja = (sel) => page.locator(sel).boundingBox();
 const bs = await caja('#tactil .boton.saltar');
@@ -184,7 +252,7 @@ await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] }
 s = await ev(() => { lab.step(1 / 60, 40, false); return lab.state(); });
 check('soltar el botón agachar se levanta', !s.agachado);
 
-// 15. Teclado: espacio salta, Mayús corre, Ctrl agacha.
+// 17. Teclado: espacio salta, Mayús corre, Ctrl agacha.
 await ev(() => { lab.reset(); lab.step(1 / 60, 30, false); });
 await page.keyboard.press('Space');
 s = await ev(() => { lab.step(1 / 60, 15, false); return lab.state(); });
@@ -201,7 +269,7 @@ check('C agacha', s.agachado, `ojos=${s.ojos[1].toFixed(2)}`);
 await page.keyboard.up('KeyC');
 await ev(() => { lab.step(1 / 60, 40, false); });
 
-// 16. Sensibilidad y balanceo: se guardan en localStorage.
+// 18. Sensibilidad y balanceo: se guardan en localStorage.
 await page.click('#ajustes-boton');
 await page.locator('#ajustes input[data-ajuste=tactil]').evaluate((el) => { el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); });
 await page.locator('#ajustes input[data-ajuste=balanceo]').evaluate((el) => { el.checked = false; el.dispatchEvent(new Event('change', { bubbles: true })); });
@@ -222,7 +290,7 @@ s = await ev(() => { lab.reset(); lab.move(0, 1); lab.step(1 / 60, 20, false); c
 check('sin balanceo la cámara oscila mucho menos (<2 cm)', s.amp < 0.02, `amp=${s.amp.toFixed(4)}`);
 await ev(() => document.querySelector('#ajustes-boton').click());
 
-// 17. Captura con los controles táctiles visibles (joystick en uso) y aviso en vertical.
+// 19. Captura con los controles táctiles visibles (joystick en uso) y aviso en vertical.
 await ev(() => { document.documentElement.classList.remove('shot'); lab.reset(); lab.look(0.3, -0.05); lab.step(1 / 60, 20, false); lab.touch('down', 1, 120, 280); lab.touch('move', 1, 150, 245); lab.step(1 / 60, 3); });
 await shot('controles');
 await ev(() => { lab.touch('cancel', 1, 0, 0); });
@@ -237,7 +305,7 @@ const avisoH = await ev(() => getComputedStyle(document.getElementById('girar'))
 check('sin aviso en horizontal', avisoH === 'none');
 await ev(() => { lab.move(0, 0); lab.reset(); });
 
-// 18. Sin errores de consola.
+// 20. Sin errores de consola.
 check('sin errores de consola', errores.length === 0, errores.join(' | '));
 
 await browser.close();

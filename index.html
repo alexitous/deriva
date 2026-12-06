@@ -15,11 +15,22 @@
       display: flex; flex-direction: column; gap: 8px; padding: 12px; border-radius: 8px; background: rgba(10,12,18,.88); color: #dfe6f0; font: 13px system-ui, sans-serif; touch-action: manipulation; }
     #ajustes[hidden] { display: none; }
     #ajustes label { display: flex; flex-direction: column; gap: 4px; }
-    .shot #fps, .shot #ajustes-boton, .shot #ajustes { display: none; }
+    #linterna-boton { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); right: calc(env(safe-area-inset-right, 0px) + 56px);
+      width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,.4); background: rgba(20,24,32,.5); color: #fff; font-size: 18px; z-index: 20; touch-action: manipulation; display: flex; align-items: center; justify-content: center; padding: 0; }
+    #linterna-boton[aria-pressed=true] { background: rgba(255,236,190,.35); }
+    #carga { position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+      background: #000; color: #b9c3d0; font: 13px system-ui, sans-serif; letter-spacing: .08em; transition: opacity .5s; }
+    #carga h1 { margin: 0; font: 600 28px system-ui, sans-serif; letter-spacing: .5em; color: #dfe6f0; padding-left: .5em; }
+    #carga .marco { width: min(60vw, 320px); height: 3px; background: #1a1f28; overflow: hidden; }
+    #carga-barra { width: 0; height: 100%; background: #9fb4cc; transition: width .2s; }
+    #carga.error #carga-texto { color: #f88; }
+    #carga.oculta { opacity: 0; pointer-events: none; }
+    .shot #fps, .shot #ajustes-boton, .shot #ajustes, .shot #linterna-boton, .shot #carga { display: none; }
   </style>
 </head>
 <body>
   <canvas id="lienzo"></canvas>
+  <div id="carga"><h1>DERIVA</h1><div class="marco"><div id="carga-barra"></div></div><div id="carga-texto">Cargando estación… 0 %</div></div>
   <div id="fps"></div>
   <script type="module" src="/src/main.ts"></script>
 </body>

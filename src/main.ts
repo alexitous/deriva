@@ -9,6 +9,8 @@ import { hayTactil, Tactil } from './entrada/tactil';
 import { instalarAjustes } from './entrada/ajustes';
 import type { Ajustes } from './entrada/sensibilidad';
 import { Vista } from './vista/vista';
+import { leerNivel } from './vista/calidad';
+import { pantallaCarga } from './vista/carga';
 import { PasoFijo } from './sim/pasofijo';
 import { instalarLab } from './lab';
 
@@ -23,9 +25,21 @@ if (problemas.length) throw new Error('Nivel inválido: ' + problemas.join('; ')
 const lienzo = document.getElementById('lienzo') as HTMLCanvasElement;
 const marcadorFps = document.getElementById('fps') as HTMLElement;
 
-const vista = new Vista(lienzo);
-vista.cargarNivel(datos);
-const mundo = await Mundo.crear(datos);
+const fovParam = Number(params.get('fov'));
+const vista = new Vista(lienzo, {
+  calidad: leerNivel(params.get('calidad')) ?? 'alto',
+  fovH: fovParam > 20 && fovParam < 140 ? fovParam : undefined,
+  fija: captura,
+});
+const carga = pantallaCarga();
+const [mundo] = await Promise.all([
+  Mundo.crear(datos),
+  vista.cargarNivel(datos, import.meta.env.BASE_URL + 'nivel/', (f, t) => carga.progreso(f, t)).catch((e) => {
+    carga.error('No se pudo cargar la estación: ' + (e instanceof Error ? e.message : String(e)));
+    throw e;
+  }),
+]);
+carga.ocultar();
 const jugador = new Jugador(mundo.crearCapsula(datos.inicio.pos));
 const entrada = new EntradaJugador();
 const ajustes: Ajustes = instalarAjustes((a) => { jugador.balanceo = a.balanceo; });
@@ -47,19 +61,38 @@ function reiniciar(): void {
 reiniciar();
 
 let fps = 0;
+/** Segundos de juego: animan luces y polvo (con `?capture` solo avanza con `lab.step`). */
+let tiempo = 0;
 
 /** Avanza la simulación `dt` segundos con paso fijo. */
 function avanzar(dt: number): void {
+  tiempo += dt;
   bucle.avanzar(dt, (paso) => jugador.paso(paso, entrada));
 }
 
 function dibujar(): void {
-  vista.render({ pos: jugador.ojos, yaw: jugador.yaw, pitch: jugador.pitch });
+  vista.render({ pos: jugador.ojos, yaw: jugador.yaw, pitch: jugador.pitch }, tiempo);
 }
+
+// Linterna: tecla F o botón en pantalla.
+const botonLinterna = document.createElement('button');
+botonLinterna.id = 'linterna-boton';
+// icono en SVG: no depende de que el sistema tenga fuente de emojis
+botonLinterna.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M7 3h10v4l-3 4v10h-4V11L7 7z"/><path d="M12 14v2"/></svg>';
+botonLinterna.setAttribute('aria-label', 'Linterna');
+botonLinterna.setAttribute('aria-pressed', 'false');
+function linterna(on: boolean): void {
+  vista.linterna(on);
+  botonLinterna.setAttribute('aria-pressed', String(on));
+}
+botonLinterna.addEventListener('click', (e) => { e.stopPropagation(); linterna(!vista.linterna()); });
+for (const t of ['pointerdown', 'pointermove', 'pointerup']) botonLinterna.addEventListener(t, (e) => e.stopPropagation());
+document.body.append(botonLinterna);
+addEventListener('keydown', (e) => { if (e.code === 'KeyF' && !e.repeat) linterna(!vista.linterna()); });
 
 if (captura) {
   // Reloj manual: nada avanza hasta que `window.lab.step` lo pide.
-  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, fps: () => fps });
+  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, linterna, fps: () => fps });
   dibujar();
 } else {
   let t0 = performance.now();
@@ -69,14 +102,16 @@ if (captura) {
     t0 = t;
     avanzar(dt);
     dibujar();
+    vista.cuadro(dt);
     acum += dt; cuadros++;
     if (acum >= 0.5) {
       fps = cuadros / acum;
-      marcadorFps.textContent = `${fps.toFixed(0)} fps · ${vista.info().llamadas} dib · ${vista.info().triangulos} tri`;
+      const i = vista.info();
+      marcadorFps.textContent = `${fps.toFixed(0)} fps · ${i.llamadas} dib · ${i.triangulos} tri · ${vista.calidad()}`;
       acum = 0; cuadros = 0;
     }
     requestAnimationFrame(marco);
   };
   requestAnimationFrame(marco);
-  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, fps: () => fps });
+  instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar, linterna, fps: () => fps });
 }

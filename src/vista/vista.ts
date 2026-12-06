@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import type { DatosNivel, Vec3 } from '../nivel/tipos';
+import { Atmosfera } from './atmosfera';
+import { ControlCalidad, type AjustesCalidad, type NivelCalidad } from './calidad';
+import { Baliza, Linterna } from './luces';
+import { cargarNivel, type EstadoNivel, type NivelCargado, type Progreso } from './nivel';
+import { factorAveriada } from './parpadeo';
+import { Post } from './post';
 
 export interface CamaraDatos {
   pos: Vec3;
@@ -8,60 +14,206 @@ export interface CamaraDatos {
 }
 
 export interface InfoRender {
+  /** Llamadas de dibujo del fotograma entero (sombras y posprocesado incluidos). */
   llamadas: number;
   triangulos: number;
+  /** Solo la pasada principal de la escena. */
+  llamadasEscena: number;
+  triangulosEscena: number;
 }
+
+export interface OpcionesVista {
+  calidad?: NivelCalidad;
+  /** Campo de visión horizontal en grados (en vertical se limita a 75°). */
+  fovH?: number;
+  /** Desactiva la calidad adaptativa (capturas con reloj manual). */
+  fija?: boolean;
+}
+
+const SIN_NIVEL: EstadoNivel = {
+  cargado: false, mallas: 0, triangulos: 0, materiales: [], sinMaterial: [], lightmap: false, sondas: 0, texturas: 0, fallidas: [],
+};
 
 export class Vista {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly escena = new THREE.Scene();
-  private readonly camara = new THREE.PerspectiveCamera(75, 1, 0.05, 100);
-  private readonly nivel = new THREE.Group();
-  private ultima: InfoRender = { llamadas: 0, triangulos: 0 };
+  private readonly camara = new THREE.PerspectiveCamera(60, 1, 0.05, 60);
+  private readonly post = new Post();
+  private readonly control: ControlCalidad;
+  private readonly fovH: number;
+  private readonly fija: boolean;
+  private readonly linternaLuz: Linterna;
+  private baliza: Baliza | null = null;
+  private atmosfera: Atmosfera | null = null;
+  private nivel: NivelCargado | null = null;
+  private ultima: InfoRender = { llamadas: 0, triangulos: 0, llamadasEscena: 0, triangulosEscena: 0 };
+  private ajustes!: AjustesCalidad;
+  /** Exposición (multiplica la radiancia antes del tone mapping). */
+  exposicion = 1.0;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-    this.escena.background = new THREE.Color(0x05060a);
-    this.escena.add(this.nivel);
+  constructor(private readonly canvas: HTMLCanvasElement, op: OpcionesVista = {}) {
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.AgXToneMapping;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    this.renderer.info.autoReset = false;
+    this.escena.background = new THREE.Color(0x000000);
+    this.escena.fog = new THREE.FogExp2(0x07090d, 0.012);
     this.camara.rotation.order = 'YXZ';
-    this.redimensionar();
+    this.fovH = op.fovH ?? 90;
+    this.fija = !!op.fija;
+    this.control = new ControlCalidad(op.calidad ?? 'alto');
+    this.linternaLuz = new Linterna(this.escena);
+    this.aplicarCalidad();
     addEventListener('resize', () => this.redimensionar());
+  }
+
+  get gl(): THREE.WebGLRenderer {
+    return this.renderer;
   }
 
   redimensionar(): void {
     const w = this.canvas.clientWidth || innerWidth;
     const h = this.canvas.clientHeight || innerHeight;
+    this.renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2) * this.ajustes.escala);
     this.renderer.setSize(w, h, false);
     this.camara.aspect = w / h;
+    const vfov = 2 * Math.atan(Math.tan(THREE.MathUtils.degToRad(this.fovH) / 2) / this.camara.aspect);
+    this.camara.fov = Math.min(75, THREE.MathUtils.radToDeg(vfov));
     this.camara.updateProjectionMatrix();
+    const b = this.renderer.getDrawingBufferSize(new THREE.Vector2());
+    this.post.tamaño(b.x, b.y);
+    if (this.atmosfera) this.atmosfera.u.uEscalaPx.value = b.y / (2 * Math.tan(THREE.MathUtils.degToRad(this.camara.fov) / 2));
   }
 
-  /** Dibuja las cajas de `colisiones` en gris y las luces del nivel (máx. 3 dinámicas). */
-  cargarNivel(datos: DatosNivel): void {
-    this.nivel.clear();
-    const geo = new THREE.BoxGeometry(1, 1, 1);
-    const mat = new THREE.MeshStandardMaterial({ color: 0x8a8d94, roughness: 0.9, metalness: 0 });
-    for (const c of datos.colisiones) {
-      const m = new THREE.Mesh(geo, mat);
-      m.scale.set(c.max[0] - c.min[0], c.max[1] - c.min[1], c.max[2] - c.min[2]);
-      m.position.set((c.max[0] + c.min[0]) / 2, (c.max[1] + c.min[1]) / 2, (c.max[2] + c.min[2]) / 2);
-      this.nivel.add(m);
-    }
-    this.nivel.add(new THREE.HemisphereLight(0x8890a8, 0x202028, 0.9));
-    for (const l of datos.luces.slice(0, 3)) {
-      const luz = new THREE.PointLight(new THREE.Color(...l.color), l.tipo === 'techo' ? 30 : 15, 0, 2);
-      luz.position.set(...l.pos);
-      this.nivel.add(luz);
-    }
+  private aplicarCalidad(): void {
+    this.ajustes = this.control.ajustes;
+    const a = this.ajustes;
+    this.post.configurar({ bloom: a.bloom, efectos: a.efectos, msaa: a.msaa });
+    this.linternaLuz.sombras(a.sombras);
+    this.atmosfera?.calidad(a.atmosfera);
+    this.redimensionar();
   }
 
-  render(cam: CamaraDatos): void {
+  calidad(nivel?: NivelCalidad): NivelCalidad {
+    if (nivel) {
+      this.control.fijar(nivel);
+      this.aplicarCalidad();
+    }
+    return this.control.nivel;
+  }
+
+  get escalon(): number {
+    return this.control.indice;
+  }
+
+  linterna(on?: boolean): boolean {
+    if (on !== undefined) this.linternaLuz.activar(on);
+    return this.linternaLuz.activa;
+  }
+
+  /** Para la calidad adaptativa: registra la duración real de un fotograma. */
+  cuadro(dt: number): void {
+    if (this.fija) return;
+    if (this.control.cuadro(dt)) this.aplicarCalidad();
+  }
+
+  /** Carga GLB, texturas, lightmap y sondas. `base` es la carpeta de `public/nivel/`. */
+  async cargarNivel(datos: DatosNivel, base: string, progreso: Progreso = () => {}): Promise<void> {
+    if (this.nivel) this.escena.remove(this.nivel.grupo);
+    if (this.atmosfera) this.escena.remove(this.atmosfera.grupo);
+    if (this.baliza) this.escena.remove(this.baliza.luz, this.baliza.luz.target);
+    const n = await cargarNivel(datos, base, this.renderer, progreso);
+    this.nivel = n;
+    this.escena.add(n.grupo);
+    const emerg = datos.luces.find((l) => l.tipo === 'emergencia');
+    this.baliza = emerg ? new Baliza(this.escena, emerg) : null;
+    const volumenes = n.sondas.length ? n.sondas.map((s) => s.caja) : [datos.limites];
+    this.atmosfera = new Atmosfera(datos, volumenes, n.uniformes);
+    this.escena.add(this.atmosfera.grupo);
+    this.aplicarCalidad();
+    // Compila todos los programas ahora (con y sin linterna) para no dar tirones al empezar.
+    // Con posprocesado la escena se dibuja en un búfer lineal (sin tone mapping): se compila para él.
+    const antes = this.linternaLuz.activa;
+    this.renderer.setRenderTarget(this.ajustes.post ? this.post.escena : null);
+    this.renderer.compile(this.escena, this.camara);
+    this.linternaLuz.activar(!antes);
+    this.renderer.compile(this.escena, this.camara);
+    this.linternaLuz.activar(antes);
+    this.renderer.setRenderTarget(null);
+  }
+
+  /**
+   * Ajustes finos para comparar capturas sin recompilar: `exposicion`, `reflejos`
+   * (envMapIntensity de todo el nivel), `oclusion` (oclusión especular), `bloom`, `vineta`,
+   * `grano`, `aberracion`. Devuelve el valor vigente.
+   */
+  ajuste(nombre: string, valor?: number): number | null {
+    const fin = this.post.matFinal.uniforms;
+    const u = this.nivel?.uniformes;
+    const tabla: Record<string, [() => number, (v: number) => void]> = {
+      exposicion: [() => this.exposicion, (v) => { this.exposicion = v; }],
+      oclusion: [() => u?.uOclusion.value ?? 0, (v) => { if (u) u.uOclusion.value = v; }],
+      reflejos: [
+        () => this.nivel?.materiales.values().next().value?.envMapIntensity ?? 0,
+        (v) => { for (const m of this.nivel?.materiales.values() ?? []) m.envMapIntensity = v; },
+      ],
+      bloom: [() => fin.uBloom.value, (v) => { fin.uBloom.value = v; }],
+      vineta: [() => fin.uVineta.value, (v) => { fin.uVineta.value = v; }],
+      grano: [() => fin.uGrano.value, (v) => { fin.uGrano.value = v; }],
+      aberracion: [() => fin.uAberracion.value, (v) => { fin.uAberracion.value = v; }],
+    };
+    const e = tabla[nombre];
+    if (!e) return null;
+    if (valor !== undefined) e[1](valor);
+    return e[0]();
+  }
+
+  estadoNivel(): EstadoNivel {
+    return this.nivel?.estado ?? SIN_NIVEL;
+  }
+
+  /** `tiempo`: segundos de juego (anima las luces y el polvo; con `?capture` avanza con `lab.step`). */
+  render(cam: CamaraDatos, tiempo = 0): void {
     this.camara.position.set(...cam.pos);
     this.camara.rotation.set(cam.pitch, cam.yaw, 0);
-    this.renderer.render(this.escena, this.camara);
-    const r = this.renderer.info.render;
-    this.ultima = { llamadas: r.calls, triangulos: r.triangles };
+    this.camara.updateMatrixWorld();
+    this.linternaLuz.seguir(this.camara);
+
+    if (this.nivel) {
+      const f = this.nivel.indiceParpadeo >= 0 ? factorAveriada(tiempo) : 1;
+      this.nivel.uniformes.uParpadeo.value.w = f;
+      const pulso = this.baliza ? this.baliza.actualizar(tiempo) : 1;
+      const piloto = this.nivel.materiales.get('luz_emergencia');
+      if (piloto) piloto.emissiveIntensity = pulso;
+      if (this.atmosfera) {
+        const u = this.atmosfera.u;
+        u.uTiempo.value = tiempo;
+        u.uLinOn.value = this.linternaLuz.activa ? 1 : 0;
+        u.uLinPos.value.copy(this.linternaLuz.luz.position);
+        u.uLinDir.value.subVectors(this.linternaLuz.luz.target.position, this.linternaLuz.luz.position).normalize();
+        this.atmosfera.pulso(pulso);
+      }
+    }
+
+    const r = this.renderer;
+    r.info.reset();
+    r.toneMappingExposure = this.exposicion;
+    if (this.ajustes.post) {
+      r.setRenderTarget(this.post.escena);
+      r.render(this.escena, this.camara);
+      const llamadasEscena = r.info.render.calls, triangulosEscena = r.info.render.triangles;
+      this.post.matFinal.uniforms.uTiempo.value = tiempo;
+      // la exposición la aplica el tone mapping de la pasada final (toneMappingExposure)
+      this.post.terminar(r, tiempo);
+      this.ultima = { llamadas: r.info.render.calls, triangulos: r.info.render.triangles, llamadasEscena, triangulosEscena };
+    } else {
+      r.setRenderTarget(null);
+      r.render(this.escena, this.camara);
+      const i = r.info.render;
+      this.ultima = { llamadas: i.calls, triangulos: i.triangles, llamadasEscena: i.calls, triangulosEscena: i.triangles };
+    }
   }
 
   /** Datos del último `render`. */
