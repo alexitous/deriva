@@ -142,4 +142,5 @@ Se actualiza al cerrar cada tarea.
 - H1.8 — hecha y fusionada (sin conectar al juego)
 - H4.1 — hecha y fusionada (modelo y tests; sin conectar a la física real ni al juego)
 - H2.1 — hecha y fusionada (sin conectar al juego) (adelantadas; son simulación pura y no chocan con H0)
+- H2.2, H2.6 — en curso (adelantadas; H2.6 incluye la granada de H2.4)
 - Resto de H1 a H5 — pendientes
