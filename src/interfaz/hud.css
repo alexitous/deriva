@@ -1,0 +1,101 @@
+/* HUD de visor de casco: trazos finos, tipografía monoespaciada, sombras para leerse sobre cualquier fondo. */
+#hud {
+  position: fixed; inset: 0; pointer-events: none; z-index: 5; color: #d8e6ef;
+  font: 600 13px/1.1 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace; letter-spacing: .06em;
+  text-shadow: 0 0 4px rgba(0,0,0,.85), 0 1px 1px rgba(0,0,0,.9);
+  --acento: #8fd3ff; --alerta: #ff6a4d; --aviso: #ffc75a;
+}
+#hud[hidden] { display: none; }
+#hud .tenue { color: rgba(216,230,239,.6); }
+
+/* Punto de mira: cuatro trazos que se separan con la dispersión. */
+#hud .mira { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#hud .mira i { position: absolute; background: rgba(230,245,255,.9); box-shadow: 0 0 2px rgba(0,0,0,.9); }
+#hud .mira .c { width: 2px; height: 2px; left: -1px; top: -1px; border-radius: 1px; }
+#hud .mira .t, #hud .mira .b { width: 2px; height: 8px; left: -1px; }
+#hud .mira .l, #hud .mira .r { width: 8px; height: 2px; top: -1px; }
+#hud .mira.fijado i { background: var(--alerta); }
+
+/* Marcador de impacto. */
+#hud .impacto { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; opacity: 0; }
+#hud .impacto::before, #hud .impacto::after {
+  content: ''; position: absolute; left: 50%; top: 0; width: 2px; height: 100%; margin-left: -1px;
+  background: linear-gradient(#fff 0 32%, transparent 32% 68%, #fff 68%); box-shadow: 0 0 2px #000;
+}
+#hud .impacto::before { transform: rotate(45deg); }
+#hud .impacto::after { transform: rotate(-45deg); }
+#hud .impacto.baja::before, #hud .impacto.baja::after { background: linear-gradient(var(--alerta) 0 36%, transparent 36% 64%, var(--alerta) 64%); }
+
+/* Indicador direccional de daño: arcos alrededor del centro. */
+#hud .danos { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }
+#hud .danos i {
+  position: absolute; left: -70px; top: -70px; width: 140px; height: 140px; border-radius: 50%; opacity: 0;
+  border: 4px solid transparent; border-top-color: var(--alerta); filter: drop-shadow(0 0 4px rgba(255,60,30,.8));
+}
+#hud .sangre { position: absolute; inset: 0; opacity: 0; background: radial-gradient(ellipse at center, transparent 45%, rgba(200,20,10,.55) 100%); }
+
+/* Bloques inferiores: vida a la izquierda del centro, munición a la derecha. */
+#hud .inferior {
+  position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  display: flex; gap: 28px; align-items: flex-end; white-space: nowrap;
+}
+/* Con controles táctiles, a la izquierda de los botones de la derecha. */
+.tactil #hud .inferior { left: 40%; }
+#hud .vida { display: flex; flex-direction: column; gap: 4px; min-width: 132px; }
+#hud .vida .barra { height: 6px; background: rgba(216,230,239,.15); border: 1px solid rgba(216,230,239,.35); }
+#hud .vida .barra b { display: block; height: 100%; width: 100%; background: var(--acento); transition: width .15s; }
+#hud .vida.baja .barra b { background: var(--alerta); }
+#hud .vida .num { font-size: 20px; }
+#hud .municion { text-align: right; }
+#hud .municion .arma { font-size: 10px; color: rgba(216,230,239,.7); letter-spacing: .1em; text-transform: uppercase; }
+#hud .municion .cargador { font-size: 26px; }
+#hud .municion .reserva { font-size: 14px; color: rgba(216,230,239,.65); }
+#hud .municion.vacio .cargador { color: var(--alerta); }
+
+/* Superior: oleada y enemigos en el centro, créditos y puntos a la izquierda. */
+#hud .oleada { position: absolute; left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 8px); text-align: center; }
+#hud .oleada .titulo { font-size: 14px; letter-spacing: .2em; }
+#hud .oleada .sub { font-size: 11px; margin-top: 3px; color: rgba(216,230,239,.75); }
+#hud .marcador { position: absolute; left: calc(env(safe-area-inset-left, 0px) + 10px); top: calc(env(safe-area-inset-top, 0px) + 22px); font-size: 12px; }
+#hud .marcador .cr { color: var(--aviso); font-size: 15px; }
+#hud .marcador .mult { color: var(--acento); }
+
+/* Avisos centrales: oleada, recarga. */
+#hud .aviso { position: absolute; left: 0; right: 0; top: 26%; text-align: center; font-size: 22px; letter-spacing: .3em; opacity: 0; }
+#hud .aviso small { display: block; font-size: 11px; letter-spacing: .15em; margin-top: 6px; color: rgba(216,230,239,.75); }
+#hud .aviso.alerta { color: var(--alerta); }
+#hud .recarga { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); font-size: 11px; letter-spacing: .2em; text-align: center; }
+#hud .recarga .prog { width: 70px; height: 2px; margin: 4px auto 0; background: rgba(216,230,239,.2); }
+#hud .recarga .prog b { display: block; height: 100%; background: var(--acento); }
+#hud .recarga.alerta { color: var(--aviso); }
+
+/* Pantallas: inicio, pausa y fin de partida. Por debajo del botón de ajustes. */
+.pantalla {
+  position: fixed; inset: 0; z-index: 15; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px;
+  background: rgba(3,5,9,.72); color: #dfe6f0; font: 14px system-ui, sans-serif; text-align: center; touch-action: manipulation;
+  -webkit-user-select: none; user-select: none;
+}
+.pantalla[hidden] { display: none; }
+.pantalla h1 { margin: 0; font: 600 30px system-ui, sans-serif; letter-spacing: .45em; padding-left: .45em; }
+.pantalla h2 { margin: 0; font: 600 22px system-ui, sans-serif; letter-spacing: .3em; padding-left: .3em; }
+.pantalla .pulso { font: 600 13px ui-monospace, monospace; letter-spacing: .3em; animation: pulso 1.6s ease-in-out infinite; }
+.pantalla .datos { font: 14px ui-monospace, monospace; letter-spacing: .08em; line-height: 1.7; color: #b9c6d4; }
+.pantalla .datos b { color: #fff; font-size: 22px; }
+.pantalla .marca { color: #ffc75a; letter-spacing: .2em; font: 600 12px ui-monospace, monospace; }
+.pantalla .botones { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; }
+.pantalla button {
+  min-width: 150px; padding: 12px 18px; border: 1px solid rgba(143,211,255,.6); background: rgba(20,34,48,.7); color: #e6f3ff;
+  font: 600 13px ui-monospace, monospace; letter-spacing: .2em; text-transform: uppercase; border-radius: 3px;
+}
+.pantalla button:active { background: rgba(143,211,255,.3); }
+.pantalla.inicio { background: rgba(3,5,9,.55); cursor: pointer; }
+.pantalla.fin.derrota h2 { color: #ff7a5e; }
+.pantalla.fin.victoria h2 { color: #8fd3ff; }
+@keyframes pulso { 50% { opacity: .35; } }
+
+#pausa-boton { position: fixed; top: calc(env(safe-area-inset-top, 0px) + 6px); right: calc(env(safe-area-inset-right, 0px) + 104px);
+  width: 40px; height: 40px; border-radius: 50%; border: 1px solid rgba(255,255,255,.4); background: rgba(20,24,32,.5); color: #fff;
+  z-index: 20; touch-action: manipulation; display: flex; align-items: center; justify-content: center; padding: 0; }
+#pausa-boton[hidden] { display: none; }
+
+.shot #hud, .shot .pantalla, .shot #pausa-boton { display: none !important; }

@@ -133,7 +133,7 @@ describe('mejoras de arma', () => {
     const e = datosEfectivos(ARMAS.fusil, n);
     expect(e.dano).toBeCloseTo(14 * 1.5);
     expect(e.cadencia).toBeCloseTo(10 * 1.1);
-    expect(e.cargador).toBe(45);
+    expect(e.cargador).toBe(Math.round(ARMAS.fusil.cargador * 1.5));
     expect(e).not.toBe(ARMAS.fusil);
     expect(JSON.stringify(ARMAS)).toBe(copia);
     expect(datosEfectivos(ARMAS.pistola, nivelesIniciales())).toEqual(ARMAS.pistola);

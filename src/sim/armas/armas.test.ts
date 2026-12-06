@@ -106,22 +106,22 @@ describe('cadencia', () => {
 describe('cargador, reserva y recarga', () => {
   it('gasta el cargador y recarga sola al vaciarse', () => {
     const { arma, eventos } = montar(ARMAS.fusil);
-    correr(arma, 60 * 3 + 1, entrada({ gatillo: true }));
+    correr(arma, (ARMAS.fusil.cargador / ARMAS.fusil.cadencia) * 60 + 1, entrada({ gatillo: true }));
     const ev = eventos.vaciar();
     expect(cuenta(ev, 'recarga_inicio')).toBe(1);
-    expect(arma.cargador).toBeLessThan(30);
-    expect(ev.filter((x) => x.tipo === 'disparo').length).toBeGreaterThanOrEqual(30);
+    expect(arma.cargador).toBeLessThan(ARMAS.fusil.cargador);
+    expect(ev.filter((x) => x.tipo === 'disparo').length).toBeGreaterThanOrEqual(ARMAS.fusil.cargador);
   });
   it('recarga manual reparte reserva y emite eventos', () => {
     const { arma, eventos } = montar(ARMAS.fusil);
     correr(arma, 12, entrada({ gatillo: true })); // 2 disparos
     correr(arma, 1, entrada());
-    expect(arma.cargador).toBe(28);
+    expect(arma.cargador).toBe(ARMAS.fusil.cargador - 2);
     correr(arma, 1, entrada({ recargar: true }));
     expect(arma.estado).toBe('recargando');
     correr(arma, Math.ceil(ARMAS.fusil.tiempoRecarga * 60) + 2, entrada());
-    expect(arma.cargador).toBe(30);
-    expect(arma.reserva).toBe(88);
+    expect(arma.cargador).toBe(ARMAS.fusil.cargador);
+    expect(arma.reserva).toBe(ARMAS.fusil.reserva - 2);
     expect(arma.estado).toBe('lista');
     const ev = eventos.vaciar();
     expect(cuenta(ev, 'recarga_inicio')).toBe(1);
@@ -157,7 +157,7 @@ describe('cargador, reserva y recarga', () => {
     expect(fusil.estado).not.toBe('recargando');
     ars.cambiar('fusil');
     for (let i = 0; i < 300; i++) ars.paso(DT, entrada());
-    expect(fusil.cargador).toBe(29); // la recarga cancelada no se completó
+    expect(fusil.cargador).toBe(ARMAS.fusil.cargador - 1); // la recarga cancelada no se completó
   });
 });
 
@@ -180,9 +180,10 @@ describe('arsenal', () => {
   it('recoger munición respeta el máximo', () => {
     const { eventos, mundo } = montar(ARMAS.fusil);
     const ars = new Arsenal(eventos, mundo, () => [], new Azar(1));
+    const { reserva, reservaMax } = ARMAS.fusil;
     expect(ars.recogerMunicion('fusil', 50)).toBe(50);
-    expect(ars.recogerMunicion('fusil', 100)).toBe(40);
-    expect(ars.arma('fusil')!.reserva).toBe(180);
+    expect(ars.recogerMunicion('fusil', reservaMax)).toBe(reservaMax - reserva - 50);
+    expect(ars.arma('fusil')!.reserva).toBe(reservaMax);
     expect(ars.recogerMunicion('pistola', 10)).toBe(0);
   });
   it('emite cambio_arma y siguiente rota', () => {

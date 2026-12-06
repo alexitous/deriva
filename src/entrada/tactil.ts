@@ -1,4 +1,5 @@
 import './tactil.css';
+import type { EntradaCombate } from './combate';
 import type { EntradaJugador } from './entrada';
 import { radianesPorPixel, type Ajustes } from './sensibilidad';
 
@@ -19,7 +20,18 @@ export function hayTactil(): boolean {
 
 type Rol = { tipo: 'joystick'; ox: number; oy: number } | { tipo: 'vista'; x: number; y: number };
 
-/** Joystick flotante a la izquierda, arrastre de vista a la derecha y botones de saltar y agacharse. */
+/** Lo que el combate añade a los controles táctiles. */
+export interface OpcionesTactil {
+  combate?: EntradaCombate;
+  /** Factor (0-1) de la velocidad de giro: ayuda de puntería por fricción. */
+  friccion?: () => number;
+}
+
+/**
+ * Joystick flotante a la izquierda, arrastre de vista a la derecha y botones de saltar y
+ * agacharse. Con combate: botón de disparo grande abajo a la derecha (arrastrar sobre él
+ * también gira la vista), recargar y cambiar de arma.
+ */
 export class Tactil {
   private readonly toques = new Map<number, Rol>();
   private joystickId: number | null = null;
@@ -27,7 +39,15 @@ export class Tactil {
   private readonly base: HTMLElement;
   private readonly palo: HTMLElement;
 
-  constructor(private readonly entrada: EntradaJugador, lienzo: HTMLElement, private readonly ajustes: () => Ajustes) {
+  private readonly combate: EntradaCombate | null;
+  private readonly friccion: () => number;
+
+  constructor(
+    private readonly entrada: EntradaJugador, lienzo: HTMLElement, private readonly ajustes: () => Ajustes,
+    op: OpcionesTactil = {},
+  ) {
+    this.combate = op.combate ?? null;
+    this.friccion = op.friccion ?? (() => 1);
     document.documentElement.classList.add('tactil');
     this.raiz = document.createElement('div');
     this.raiz.id = 'tactil';
@@ -35,7 +55,11 @@ export class Tactil {
       <div class="pista"></div>
       <div class="joy-base"></div><div class="joy-palo"></div>
       <div class="boton agachar" data-boton="agachar">Agachar</div>
-      <div class="boton saltar" data-boton="saltar">Saltar</div>`;
+      <div class="boton saltar" data-boton="saltar">Saltar</div>${this.combate ? `
+      <div class="boton arma" data-boton="arma" aria-label="Cambiar de arma">Arma</div>
+      <div class="boton recargar" data-boton="recargar" aria-label="Recargar"><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.4-5.7"/><path d="M20 4v5h-5"/></svg></div>
+      <div class="boton disparo" data-boton="disparo" aria-label="Disparar"><div class="nucleo"></div></div>` : ''}`;
+    if (!this.combate) this.raiz.classList.add('sin-combate');
     document.body.append(this.raiz);
     const aviso = document.createElement('div');
     aviso.id = 'girar';
@@ -86,9 +110,7 @@ export class Tactil {
     const r = this.toques.get(id);
     if (!r) return;
     if (r.tipo === 'vista') {
-      const k = radianesPorPixel(this.ajustes(), 'tactil');
-      // Arrastrar a la derecha gira a la derecha (yaw baja); arrastrar arriba mira arriba.
-      this.entrada.girar(-(x - r.x) * k, -(y - r.y) * k);
+      this.girar(x - r.x, y - r.y);
       r.x = x; r.y = y;
       return;
     }
@@ -118,10 +140,17 @@ export class Tactil {
     }
   }
 
+  /** Arrastrar a la derecha gira a la derecha (yaw baja); arrastrar arriba mira arriba. */
+  private girar(dx: number, dy: number): void {
+    const k = radianesPorPixel(this.ajustes(), 'tactil') * this.friccion();
+    this.entrada.girar(-dx * k, -dy * k);
+  }
+
   /** Suelta todos los dedos y botones (perder el foco, etc.). */
   soltarTodo(): void {
     for (const id of [...this.toques.keys()]) this.soltar(id);
     this.entrada.tactil.agachar = false;
+    if (this.combate) this.combate.tactil = false;
     for (const b of this.raiz.querySelectorAll('.boton')) b.classList.remove('pulsado');
   }
 
@@ -137,11 +166,13 @@ export class Tactil {
   private enlazarBoton(el: HTMLElement): void {
     const quien = el.dataset.boton;
     let id: number | null = null;
+    let px = 0, py = 0;
     const liberar = () => {
       if (id === null) return;
       id = null;
       el.classList.remove('pulsado');
       if (quien === 'agachar') this.entrada.tactil.agachar = false;
+      else if (quien === 'disparo' && this.combate) this.combate.tactil = false;
     };
     el.addEventListener('pointerdown', (e) => {
       if (id !== null) return;
@@ -150,9 +181,21 @@ export class Tactil {
       el.setPointerCapture?.(e.pointerId);
       el.classList.add('pulsado');
       this.raiz.classList.add('usado');
+      px = e.clientX; py = e.clientY;
       if (quien === 'saltar') this.entrada.pedirSalto();
-      else this.entrada.tactil.agachar = true;
+      else if (quien === 'agachar') this.entrada.tactil.agachar = true;
+      else if (quien === 'disparo') this.combate!.tactil = true;
+      else if (quien === 'recargar') this.combate!.pedirRecarga();
+      else if (quien === 'arma') this.combate!.pedirCiclo(1);
     });
+    if (quien === 'disparo') {
+      // Arrastrar sobre el botón de disparo también apunta.
+      el.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== id) return;
+        this.girar(e.clientX - px, e.clientY - py);
+        px = e.clientX; py = e.clientY;
+      });
+    }
     const fin = (e: PointerEvent) => { if (e.pointerId === id) liberar(); };
     el.addEventListener('pointerup', fin);
     el.addEventListener('pointercancel', fin);

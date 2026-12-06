@@ -1,6 +1,6 @@
 import { almacenLocal, cargarAjustes, guardarAjustes, RANGO, type Ajustes } from './sensibilidad';
 
-/** Panel mínimo de ajustes (sensibilidad y balanceo). Guarda en localStorage al cambiar. */
+/** Panel mínimo de ajustes (sensibilidad, balanceo y disparo automático). Guarda en localStorage al cambiar. */
 export function instalarAjustes(alCambiar: (a: Ajustes) => void): Ajustes {
   const almacen = almacenLocal();
   const ajustes = cargarAjustes(almacen);
@@ -33,6 +33,12 @@ export function instalarAjustes(alCambiar: (a: Ajustes) => void): Ajustes {
   b.dataset.ajuste = 'balanceo';
   b.addEventListener('change', () => { ajustes.balanceo = b.checked; cambio(); });
   fila('Balanceo de cámara', b);
+  const auto = document.createElement('input');
+  auto.type = 'checkbox';
+  auto.checked = ajustes.disparoAuto;
+  auto.dataset.ajuste = 'disparoAuto';
+  auto.addEventListener('change', () => { ajustes.disparoAuto = auto.checked; cambio(); });
+  fila('Disparo automático (táctil)', auto);
 
   boton.addEventListener('click', (e) => { e.stopPropagation(); panel.hidden = !panel.hidden; });
   // Que tocar el panel no mueva ni dispare nada del juego.

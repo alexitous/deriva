@@ -50,6 +50,7 @@ export class Vista {
   private ajustes!: AjustesCalidad;
   /** Exposición (multiplica la radiancia antes del tone mapping). */
   exposicion = 1.0;
+  private readonly porFotograma: ((camara: THREE.PerspectiveCamera, tiempo: number) => void)[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement, op: OpcionesVista = {}) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
@@ -170,6 +171,16 @@ export class Vista {
     return e[0]();
   }
 
+  /** Añade objetos propios (drones, efectos) a la escena. */
+  anadir(o: THREE.Object3D): void {
+    this.escena.add(o);
+  }
+
+  /** `fn` se llama en cada `render`, con la cámara ya colocada y antes de dibujar. */
+  alDibujar(fn: (camara: THREE.PerspectiveCamera, tiempo: number) => void): void {
+    this.porFotograma.push(fn);
+  }
+
   estadoNivel(): EstadoNivel {
     return this.nivel?.estado ?? SIN_NIVEL;
   }
@@ -180,6 +191,7 @@ export class Vista {
     this.camara.rotation.set(cam.pitch, cam.yaw, 0);
     this.camara.updateMatrixWorld();
     this.linternaLuz.seguir(this.camara);
+    for (const fn of this.porFotograma) fn(this.camara, tiempo);
 
     if (this.nivel) {
       const f = this.nivel.indiceParpadeo >= 0 ? factorAveriada(tiempo) : 1;

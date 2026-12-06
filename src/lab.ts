@@ -4,6 +4,9 @@ import type { Jugador } from './jugador/jugador';
 import type { Vista } from './vista/vista';
 import type { NivelCalidad } from './vista/calidad';
 import type { EstadoNivel } from './vista/nivel';
+import type { CombateMontado, ResumenPartida } from './juego/montaje';
+import type { ArmaId } from './sim/datos/armas';
+import type { TipoEnemigo } from './sim/datos/enemigos';
 
 export interface EstadoLab {
   pos: [number, number, number];
@@ -50,6 +53,24 @@ export interface Lab {
   nivel(): EstadoNivel;
   /** Ajuste fino de la imagen (ver `Vista.ajuste`); sin valor solo lo consulta. */
   ajuste(nombre: string, valor?: number): number | null;
+
+  // Combate.
+  /** Estado resumido de la partida (fase `paseo` si no hay ninguna). */
+  partida(): ResumenPartida;
+  /** Empieza una partida nueva. `sinOleadas`: el director no lanza drones (pruebas). */
+  empezar(op?: { sinOleadas?: boolean }): ResumenPartida;
+  /** Mantiene (true) o suelta (false) el gatillo. */
+  disparar(on: boolean): void;
+  recargar(): void;
+  /** Arma por número (1-3, como las teclas) o por id. */
+  arma(n: number | ArmaId): void;
+  /** Pone un dron con los pies en (x, y, z); empieza una partida sin oleadas si no la hay. */
+  aparecer(tipo: TipoEnemigo, x: number, y: number, z: number): boolean;
+  invulnerable(on: boolean): void;
+  /** Gira la mira hacia un punto desde los ojos. */
+  apuntarA(x: number, y: number, z: number): { yaw: number; pitch: number };
+  /** Pausa (true) o reanuda (false) la partida. */
+  pausar(on: boolean): ResumenPartida;
 }
 
 declare global {
@@ -66,6 +87,7 @@ interface Deps {
   reiniciar(): void;
   linterna(on: boolean): void;
   fps(): number;
+  combate: CombateMontado;
 }
 
 /** Ganchos de prueba. `move`: x +1 derecha, z +1 adelante. */
@@ -140,6 +162,35 @@ export function instalarLab(d: Deps): void {
     },
     ajuste(nombre, valor) {
       return d.vista.ajuste(nombre, valor);
+    },
+    partida() {
+      return d.combate.resumen();
+    },
+    empezar(op) {
+      d.combate.empezar(op);
+      return d.combate.resumen();
+    },
+    disparar(on) {
+      d.combate.controles.manual = on;
+    },
+    recargar() {
+      d.combate.controles.pedirRecarga();
+    },
+    arma(n) {
+      d.combate.arma(n);
+    },
+    aparecer(tipo, x, y, z) {
+      return d.combate.aparecer(tipo, [x, y, z]);
+    },
+    invulnerable(on) {
+      d.combate.juego.invulnerable = on;
+    },
+    apuntarA(x, y, z) {
+      return d.combate.apuntarA([x, y, z]);
+    },
+    pausar(on) {
+      d.combate.pausar(on);
+      return d.combate.resumen();
     },
   };
 }
