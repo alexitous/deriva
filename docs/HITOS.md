@@ -136,7 +136,8 @@ Se actualiza al cerrar cada tarea.
 - H0.2 — hecha y fusionada
 - H0.5 — hecha y fusionada
 - H0.3 — hecha y fusionada
-- H0.4 — en curso
+- H0.4 — hecha y fusionada
+- H0.6 — publicada
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
