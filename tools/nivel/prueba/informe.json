@@ -1,0 +1,14 @@
+{
+ "calidad": "final",
+ "segundos": 2481,
+ "triangulos": 9146,
+ "cartas": 4406,
+ "densidad_texeles_m": 69.4,
+ "lightmap_px": 2048,
+ "k": 1.0,
+ "p50": 0.02918626181781292,
+ "p99": 0.8126966953277588,
+ "materiales": 14,
+ "colisiones": 37,
+ "luces": 8
+}
