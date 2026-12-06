@@ -1,0 +1,137 @@
+# DERIVA — Hitos, tareas y reparto entre agentes
+
+Complementa a `docs/PROYECTO.md`. Cada hito termina publicado en GitHub Pages con enlace.
+
+## Cómo se trabaja
+
+- **Orquestador**: redacta el encargo de cada tarea (`docs/tareas/<id>.md`), lanza los
+  agentes, revisa su trabajo, fusiona en `main`, ejecuta la verificación y publica.
+- **Agentes**: instancias de Claude Code. Cada tarea corre en su propia rama
+  (`tarea/<id>`) y su propio directorio de trabajo, con archivos asignados en exclusiva
+  para que dos agentes en paralelo no se pisen.
+- **Oleadas**: dentro de un hito, las tareas sin dependencias entre sí se lanzan a la vez
+  (máximo 3 agentes; el servidor tiene 4 CPU y 7 GB). La siguiente oleada sale cuando la
+  anterior está fusionada y verificada.
+- **Una tarea está hecha** cuando pasan `npm test`, `npm run build` y `npm run verificar`,
+  y el orquestador ha mirado las capturas.
+- Los encargos detallados de un hito se redactan al empezarlo, sobre el código real que
+  dejó el hito anterior.
+
+## Criterio de asignación de modelo
+
+- **Opus** — tareas difíciles: calidad visual (iluminación, modelos, sombreado), física y
+  control en gravedad cero, IA de navegación, rendimiento. Un error aquí cuesta rehacer.
+- **Sonnet** — funcionalidades normales con especificación clara: sistemas de juego,
+  simulación con tests, interfaz, integración.
+- **Haiku** — trabajo mecánico: configuración, tablas de datos, textos, README, créditos.
+
+## H0 — Prueba visual
+
+Objetivo: una sala y un pasillo con la iluminación final, recorribles en móvil. Decide si
+el nivel visual convence antes de construir el resto.
+
+- **H0.1 Base del proyecto** — Sonnet — oleada 1
+  Vite + TypeScript + three.js + Rapier, bucle de paso fijo, modo `?capture`,
+  `window.lab`, script de verificación con capturas, tests.
+- **H0.2 Sala y pasillo bakeados** — Opus — oleada 1
+  Script de Blender que genera la geometría, texturas PBR CC0, lightmap en Cycles,
+  exportación a GLB + JSON de juego.
+- **H0.5 Publicación automática y README** — Haiku — oleada 1
+  Flujo de GitHub Actions (tests → build → Pages) y README con mapa de archivos.
+- **H0.3 Jugador y controles** — Sonnet — oleada 2 (depende de H0.1)
+  Controlador en primera persona con colisiones; táctil (joystick + arrastre) y
+  teclado/ratón.
+- **H0.4 Render realista** — Opus — oleada 2 (depende de H0.1 y H0.2)
+  Carga del nivel, materiales PBR con lightmap, reflejos, tone mapping, bloom, linterna,
+  resolución adaptativa.
+- **H0.6 Integración y publicación** — Orquestador
+  Fusión, verificación, capturas, repositorio y enlace.
+
+## H1 — Disparo
+
+Objetivo: un arma, un enemigo, daño y HUD.
+
+- **H1.1 Simulación de armas** — Sonnet. Fusil de pulsos: cadencia, cargador, recarga,
+  dispersión, impacto por rayo. Módulo puro con tests.
+- **H1.2 Arma en primera persona** — Opus. Modelo del fusil en Blender, balanceo al andar,
+  retroceso, fogonazo con luz, animación de recarga.
+- **H1.3 Dron reptador: comportamiento** — Sonnet. Estados (acechar, perseguir, atacar,
+  morir), vida, daño, navegación por rejilla. Puro con tests.
+- **H1.4 Dron reptador: modelo y animación** — Opus. Modelo mecánico, patas con animación
+  procedural, render instanciado, iluminado por sondas.
+- **H1.5 HUD y disparo táctil** — Sonnet. Visor con vida y munición, botones de disparo y
+  recarga, ayuda de puntería, disparo automático.
+- **H1.6 Efectos de impacto** — Sonnet. Chispas, marcas en pared, trazadoras, destrucción
+  del dron.
+- **H1.7 Tablas de datos y ajustes** — Haiku. Valores de armas y enemigos en un archivo
+  de datos; pantalla de ajustes (sensibilidad, disparo automático).
+
+## H2 — Oleadas
+
+Objetivo: partida completa en interior con tres enemigos, tres armas y compras.
+
+- **H2.1 Director de oleadas** — Sonnet. Composición y ritmo de oleadas, pausas, puntos
+  de aparición, semilla reproducible. Puro con tests.
+- **H2.2 Escupidor y coloso: comportamiento** — Sonnet. Proyectiles, mantener distancia,
+  romper puertas, jefe de oleada.
+- **H2.3 Escupidor y coloso: modelos** — Opus.
+- **H2.4 Pistola, escopeta y granada** — Sonnet. Cambio de arma, perdigones, enfriamiento
+  de la granada de plasma.
+- **H2.5 Navegación de grupo** — Opus. Campo de flujo para 12-15 drones sin atascos ni
+  amontonamientos, dentro del presupuesto de CPU.
+- **H2.6 Economía y terminales** — Sonnet. Créditos, compras, mejoras, torreta.
+- **H2.7 Puntuación y pantallas** — Haiku. Fin de partida, mejor marca guardada, menú.
+
+## H3 — Estación completa
+
+Objetivo: todos los módulos interiores con iluminación final.
+
+- **H3.1 Trazado y generador modular** — Opus. Plano en anillo de la estación y generador
+  de Blender por módulos reutilizables.
+- **H3.2 Laboratorio** — Sonnet. Cristal, reflejos, luz fría.
+- **H3.3 Sala de máquinas** — Sonnet. Tuberías, vapor, luz cálida de emergencia.
+- **H3.4 Hangar y esclusa (interior)** — Sonnet.
+- **H3.5 Bake y carga por sectores** — Opus. Lightmaps por módulo, sondas, visibilidad
+  por portales para no dibujar lo que no se ve, presupuesto de descarga.
+- **H3.6 Puertas y zonas sin energía** — Sonnet. Bloquear, reventar, reparar generador.
+- **H3.7 Compresión y créditos de recursos** — Haiku. WebP/KTX2, lista de licencias.
+
+## H4 — Exterior
+
+Objetivo: salir al casco en gravedad cero.
+
+- **H4.1 Movimiento en gravedad cero** — Opus. Propulsores con seis grados de libertad,
+  inercia, botas magnéticas, retroceso del arma. Puro con tests.
+- **H4.2 Controles táctiles en gravedad cero** — Opus. Esquema de botones, estabilización
+  automática, prueba de manejo.
+- **H4.3 Ciclo de esclusa** — Sonnet. Despresurización y transición interior/exterior.
+- **H4.4 Oxígeno** — Sonnet. Reserva, recarga, avisos en el visor, muerte por asfixia.
+- **H4.5 Casco exterior** — Opus. Paneles, antenas, brecha, Tierra y Sol, luz dura sin
+  atmósfera.
+- **H4.6 Drones en el exterior** — Opus. Persecución en 3D, agarre al casco, saltos.
+- **H4.7 Objetivos exteriores** — Sonnet. Sellar brecha, reiniciar antena, recuperar
+  núcleo, integrados en el director de oleadas.
+
+## H5 — Pulido
+
+Objetivo: versión presentable de 10-15 minutos.
+
+- **H5.1 Sonido** — Sonnet. Audio posicional, efectos CC0, filtro de vacío en el exterior.
+- **H5.2 Música adaptativa** — Sonnet. Capas que suben con la oleada.
+- **H5.3 Atmósfera** — Opus. Haces de luz volumétricos, polvo, vapor, parpadeos.
+- **H5.4 Rendimiento** — Opus. Medición, calidad adaptativa en orden fijo, ajuste a los
+  presupuestos con datos del móvil de Alex.
+- **H5.5 Equilibrio** — Sonnet. Partidas simuladas sin navegador para ajustar las tablas
+  de oleadas, daño y precios.
+- **H5.6 Tutorial, pausa y textos** — Haiku.
+- **H5.7 README final y créditos** — Haiku.
+
+## Estado
+
+Se actualiza al cerrar cada tarea.
+
+- H0.1 — en curso
+- H0.2 — en curso
+- H0.5 — en curso
+- H0.3, H0.4 — a la espera de la oleada 1
+- H1 a H5 — pendientes
