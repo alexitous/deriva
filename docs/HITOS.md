@@ -132,6 +132,6 @@ Se actualiza al cerrar cada tarea.
 
 - H0.1 — en curso
 - H0.2 — en curso
-- H0.5 — en curso
+- H0.5 — hecha y fusionada
 - H0.3, H0.4 — a la espera de la oleada 1
 - H1 a H5 — pendientes
