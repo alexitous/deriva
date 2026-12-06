@@ -51,12 +51,13 @@ el nivel visual convence antes de construir el resto.
 
 Objetivo: un arma, un enemigo, daño y HUD.
 
-- **H1.1 Simulación de armas** — Sonnet. Fusil de pulsos: cadencia, cargador, recarga,
+- **H1.1 Simulación de armas** — Sonnet. Adelantada a H0. Fusil de pulsos: cadencia, cargador, recarga,
   dispersión, impacto por rayo. Módulo puro con tests.
 - **H1.2 Arma en primera persona** — Opus. Modelo del fusil en Blender, balanceo al andar,
   retroceso, fogonazo con luz, animación de recarga.
-- **H1.3 Dron reptador: comportamiento** — Sonnet. Estados (acechar, perseguir, atacar,
-  morir), vida, daño, navegación por rejilla. Puro con tests.
+- **H1.3 Dron reptador: comportamiento y navegación** — Opus. Estados (aparecer,
+  perseguir, atacar, morir), vida, daño, rejilla transitable y campo de flujo para 15
+  drones. Puro con tests. Adelantada a H0 e incluye lo que era H2.5.
 - **H1.4 Dron reptador: modelo y animación** — Opus. Modelo mecánico, patas con animación
   procedural, render instanciado, iluminado por sondas.
 - **H1.5 HUD y disparo táctil** — Sonnet. Visor con vida y munición, botones de disparo y
@@ -77,8 +78,7 @@ Objetivo: partida completa en interior con tres enemigos, tres armas y compras.
 - **H2.3 Escupidor y coloso: modelos** — Opus.
 - **H2.4 Pistola, escopeta y granada** — Sonnet. Cambio de arma, perdigones, enfriamiento
   de la granada de plasma.
-- **H2.5 Navegación de grupo** — Opus. Campo de flujo para 12-15 drones sin atascos ni
-  amontonamientos, dentro del presupuesto de CPU.
+- **H2.5 Navegación de grupo** — absorbida por H1.3.
 - **H2.6 Economía y terminales** — Sonnet. Créditos, compras, mejoras, torreta.
 - **H2.7 Puntuación y pantallas** — Haiku. Fin de partida, mejor marca guardada, menú.
 
@@ -135,4 +135,5 @@ Se actualiza al cerrar cada tarea.
 - H0.5 — hecha y fusionada
 - H0.3 — hecha y fusionada
 - H0.4 — a la espera de H0.2
-- H1 a H5 — pendientes
+- H1.1, H1.3 — en curso (adelantadas; son simulación pura y no chocan con H0)
+- Resto de H1 a H5 — pendientes
