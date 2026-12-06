@@ -64,6 +64,8 @@ Objetivo: un arma, un enemigo, daño y HUD.
   recarga, ayuda de puntería, disparo automático.
 - **H1.6 Efectos de impacto** — Sonnet. Chispas, marcas en pared, trazadoras, destrucción
   del dron.
+- **H1.8 Partida: unión de la simulación** — Sonnet. Adelantada. Une armas, enemigos,
+  oleadas y vida del jugador en una simulación pura con una partida completa en tests.
 - **H1.7 Tablas de datos y ajustes** — Haiku. Valores de armas y enemigos en un archivo
   de datos; pantalla de ajustes (sensibilidad, disparo automático).
 
@@ -100,7 +102,7 @@ Objetivo: todos los módulos interiores con iluminación final.
 
 Objetivo: salir al casco en gravedad cero.
 
-- **H4.1 Movimiento en gravedad cero** — Opus. Propulsores con seis grados de libertad,
+- **H4.1 Movimiento en gravedad cero** — Opus. Adelantada (incluye el modelo de oxígeno). Propulsores con seis grados de libertad,
   inercia, botas magnéticas, retroceso del arma. Puro con tests.
 - **H4.2 Controles táctiles en gravedad cero** — Opus. Esquema de botones, estabilización
   automática, prueba de manejo.
@@ -136,6 +138,7 @@ Se actualiza al cerrar cada tarea.
 - H0.3 — hecha y fusionada
 - H0.4 — a la espera de H0.2
 - H1.1 — hecha y fusionada (sin conectar al juego)
-- H1.3 — en curso
+- H1.3 — hecha y fusionada (sin conectar al juego)
+- H1.8, H4.1 — en curso (adelantadas)
 - H2.1 — hecha y fusionada (sin conectar al juego) (adelantadas; son simulación pura y no chocan con H0)
 - Resto de H1 a H5 — pendientes
