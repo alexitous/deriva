@@ -1,7 +1,9 @@
 // Tabla de oleadas del vertical slice (docs/PROYECTO.md, secciones 4.1, 4.5 y 4.6).
 // Valores provisionales: se equilibrarán con `simularPartida`. Tiempos en segundos.
 
-export type TipoEnemigo = 'reptador' | 'escupidor' | 'coloso';
+import type { TipoEnemigo } from './enemigos';
+
+export type { TipoEnemigo };
 
 export interface DatosOleada {
   /** Enemigos de cada tipo que aparecen en la oleada. */

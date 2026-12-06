@@ -39,4 +39,6 @@ export interface DatosNivel {
   sondas?: SondaNivel[];
   lightmap?: { archivo: string; k: number };
   materiales?: Record<string, MaterialNivel>;
+  /** Puntos donde pueden aparecer enemigos. Si faltan, la partida genera unos de reserva. */
+  apariciones?: { pos: Vec3; zona: string }[];
 }
