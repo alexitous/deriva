@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <link rel="icon" href="data:," />
+  <title>DERIVA</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; touch-action: none; user-select: none; }
+    canvas { display: block; width: 100%; height: 100%; }
+    #fps { position: fixed; top: 4px; left: 6px; font: 12px monospace; color: #8f8; pointer-events: none; }
+    .shot #fps { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="lienzo"></canvas>
+  <div id="fps"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
