@@ -208,16 +208,13 @@ describe('integración', () => {
     for (const t of ['oleada_inicio', 'aparece', 'disparo']) expect(tipos.has(t)).toBe(true);
   });
 
-  it('sustituye por reptadores los tipos sin implementar, o lanza si se pide', () => {
+  it('crea escupidores y colosos de verdad, sin sustituirlos por reptadores', () => {
     const una = { composicion: { reptador: 0, escupidor: 1, coloso: 1 }, intervalo: 0.1, maxSimultaneo: 5, jefe: true,
       objetivoExterior: false, pausa: 20 };
     const p = new Partida(nivelSala(), { preparacion: 0, oleadas: [una] });
     for (let i = 0; i < 60; i++) p.paso(DT, entrada([0, 0, 8], [0, 0, -1]));
     expect(p.estado().enemigosVivos).toBe(2);
-    const q = new Partida(nivelSala(), { preparacion: 0, oleadas: [una], sustituirNoImplementados: false });
-    expect(() => {
-      for (let i = 0; i < 60; i++) q.paso(DT, entrada([0, 0, 8], [0, 0, -1]));
-    }).toThrow();
+    expect(p.gestor.vivos.map((d) => d.tipo).sort()).toEqual(['coloso', 'escupidor']);
   });
 
   it('estado() resume la partida', () => {

@@ -1,7 +1,7 @@
 // Tabla de oleadas del vertical slice (docs/PROYECTO.md, secciones 4.1, 4.5 y 4.6).
 // Valores provisionales: se equilibrarán con `simularPartida`. Tiempos en segundos.
 
-import type { TipoEnemigo } from './enemigos';
+import { ENEMIGOS, type TipoEnemigo } from './enemigos';
 
 export type { TipoEnemigo };
 
@@ -51,7 +51,12 @@ export const OLEADAS: readonly DatosOleada[] = [
 ];
 
 // Puntuación y créditos (sección 4.6).
-export const CREDITOS_BAJA: Record<TipoEnemigo, number> = { reptador: 10, escupidor: 20, coloso: 150 };
+/** Créditos por baja: una sola fuente, la tabla de enemigos. */
+export const CREDITOS_BAJA: Readonly<Record<TipoEnemigo, number>> = {
+  reptador: ENEMIGOS.reptador.creditos,
+  escupidor: ENEMIGOS.escupidor.creditos,
+  coloso: ENEMIGOS.coloso.creditos,
+};
 export const PUNTOS_BAJA: Record<TipoEnemigo, number> = { reptador: 100, escupidor: 200, coloso: 1500 };
 export const CREDITOS_OLEADA = 50;
 export const CREDITOS_OBJETIVO = 100;

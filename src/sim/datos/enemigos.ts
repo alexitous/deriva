@@ -62,38 +62,39 @@ export const ENEMIGOS: Readonly<Record<TipoEnemigo, Readonly<DatosEnemigo>>> = {
     tiempoMuerte: 0.8,
     separacion: 0.1,
   },
-  // Pendientes de su tarea: valores orientativos, sin comportamiento.
+  /** Dron de fuego a distancia: se queda a 8-14 m con línea de visión y escupe proyectiles lentos. */
   escupidor: {
     nombre: 'Escupidor',
-    implementado: false,
-    vida: 60,
-    velocidad: 3.0,
-    aceleracion: 10,
+    implementado: true,
+    vida: 45,
+    velocidad: 3.4,
+    aceleracion: 12,
     radio: 0.4,
-    altura: 0.8,
-    dano: 12,
-    alcance: 12,
+    altura: 0.9,
+    dano: 14,
+    alcance: 14, // distancia máxima de disparo (la ideal está en `ESCUPIDOR`)
     cargaAtaque: 0.8,
-    cadencia: 0.5,
+    cadencia: 0.45,
     reaccion: 0.5,
     creditos: 20,
-    umbralAturdir: 35,
+    umbralAturdir: 30,
     tiempoAturdido: 0.5,
     tiempoAparicion: 0.8,
     tiempoMuerte: 1.0,
     separacion: 0.5,
   },
+  /** Dron pesado: lento, mucha vida, golpe de área, embestida y punto débil en la espalda. */
   coloso: {
     nombre: 'Coloso',
-    implementado: false,
+    implementado: true,
     vida: 600,
     velocidad: 1.8,
     aceleracion: 4,
-    radio: 0.9,
+    radio: 0.75, // un paso de 2 m aún le deja pasar; uno de 1,5 m no
     altura: 2.2,
     dano: 35,
     alcance: 1.2,
-    cargaAtaque: 1.2,
+    cargaAtaque: 1.3,
     cadencia: 0.4,
     reaccion: 0.8,
     creditos: 150,
@@ -104,3 +105,48 @@ export const ENEMIGOS: Readonly<Record<TipoEnemigo, Readonly<DatosEnemigo>>> = {
     separacion: 0.3,
   },
 };
+
+/** Parámetros propios del escupidor y de sus proyectiles. */
+export const ESCUPIDOR = {
+  /** Banda de distancia al jugador (centro a centro) en la que se coloca, m. */
+  distMin: 8,
+  distMax: 14,
+  /** Distancia con la que un jugador acorralando le hace disparar de todos modos, m. */
+  distMinAcorralado: 4,
+  /** Velocidad del proyectil, m/s: se esquiva moviéndose de lado. */
+  velProyectil: 10,
+  radioProyectil: 0.15,
+  /** Radio del daño de área al impactar, m (medido hasta la superficie del jugador). */
+  radioArea: 1.2,
+  /** Vida del proyectil, s. */
+  vidaProyectil: 3,
+  /** Altura sobre los pies de donde sale el disparo y a la que apunta, m. */
+  alturaBoca: 0.7,
+  alturaBlanco: 1.2,
+  /** Candidatos que prueba al recolocarse y radio de búsqueda alrededor de él, m. */
+  candidatos: 16,
+  radioBusqueda: 6,
+} as const;
+
+/** Parámetros propios del coloso. */
+export const COLOSO = {
+  /** Radio del golpe de área medido desde su superficie, m. */
+  radioArea: 2.2,
+  /** Daño por la espalda: multiplicador y semiángulo trasero (coseno máximo respecto a su frente). */
+  multEspalda: 2.5,
+  cosEspalda: -0.35,
+  /** Embestida: distancia a la superficie del jugador en la que la inicia, m. */
+  embMin: 4,
+  embMax: 12,
+  /** Aviso de la embestida, s (apunta al jugador hasta el final), velocidad y aceleración. */
+  embAviso: 1.0,
+  embVelocidad: 9,
+  embAceleracion: 22,
+  /** Recorrido máximo de la embestida si no choca, m. */
+  embRecorrido: 16,
+  embDano: 45,
+  /** Segundos entre embestidas. */
+  embEnfriamiento: 7,
+  /** Aturdimiento al chocar con una pared, s. */
+  tiempoAturdidoPared: 2.2,
+} as const;
