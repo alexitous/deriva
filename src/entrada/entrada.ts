@@ -6,35 +6,64 @@ export interface Entrada {
   yaw: number;
   /** Radianes. Positivo mira hacia arriba. */
   pitch: number;
+  /** Mantenido: el jugador quiere correr. */
+  readonly correr: boolean;
+  /** Mantenido: el jugador quiere ir agachado. */
+  readonly agachar: boolean;
+  /** Devuelve true una sola vez por cada pulsación de salto. */
+  consumirSalto(): boolean;
 }
 
-const LIMITE_PITCH = (89 * Math.PI) / 180;
-const SENSIBILIDAD = 0.0022;
+export const LIMITE_PITCH = (89 * Math.PI) / 180;
 
-const ADELANTE = new Set(['KeyW', 'ArrowUp']);
-const ATRAS = new Set(['KeyS', 'ArrowDown']);
-const IZQUIERDA = new Set(['KeyA', 'ArrowLeft']);
-const DERECHA = new Set(['KeyD', 'ArrowRight']);
+/** Lo que aporta cada dispositivo (teclado, táctil, ganchos de prueba). */
+export interface FuenteEntrada {
+  x: number;
+  z: number;
+  correr: boolean;
+  agachar: boolean;
+}
 
-/** Teclado (WASD / flechas) + ratón (con bloqueo del puntero al hacer clic). */
-export class EntradaTecladoRaton implements Entrada {
+export const fuenteVacia = (): FuenteEntrada => ({ x: 0, z: 0, correr: false, agachar: false });
+
+const limitar = (v: number) => Math.max(-1, Math.min(1, v));
+
+/** Estado de entrada único; teclado, táctil y `lab` escriben en sus fuentes y conviven. */
+export class EntradaJugador implements Entrada {
   yaw = 0;
   pitch = 0;
-  /** Entrada añadida por programa (ganchos de prueba); se suma a la del teclado. */
-  readonly manual = { x: 0, z: 0 };
-  private readonly teclas = new Set<string>();
+  readonly teclado = fuenteVacia();
+  readonly tactil = fuenteVacia();
+  /** Entrada añadida por programa (ganchos de prueba). */
+  readonly manual = fuenteVacia();
+  private salto = false;
 
-  constructor(lienzo: HTMLElement) {
-    addEventListener('keydown', (e) => this.teclas.add(e.code));
-    addEventListener('keyup', (e) => this.teclas.delete(e.code));
-    addEventListener('blur', () => this.teclas.clear());
-    lienzo.addEventListener('click', () => {
-      if (document.pointerLockElement !== lienzo) lienzo.requestPointerLock?.();
-    });
-    addEventListener('mousemove', (e) => {
-      if (document.pointerLockElement !== lienzo) return;
-      this.girar(-e.movementX * SENSIBILIDAD, -e.movementY * SENSIBILIDAD);
-    });
+  private get fuentes(): FuenteEntrada[] {
+    return [this.teclado, this.tactil, this.manual];
+  }
+
+  get mover(): { x: number; z: number } {
+    let x = 0, z = 0;
+    for (const f of this.fuentes) { x += f.x; z += f.z; }
+    return { x: limitar(x), z: limitar(z) };
+  }
+
+  get correr(): boolean {
+    return this.fuentes.some((f) => f.correr);
+  }
+
+  get agachar(): boolean {
+    return this.fuentes.some((f) => f.agachar);
+  }
+
+  pedirSalto(): void {
+    this.salto = true;
+  }
+
+  consumirSalto(): boolean {
+    const s = this.salto;
+    this.salto = false;
+    return s;
   }
 
   girar(dYaw: number, dPitch: number): void {
@@ -42,11 +71,9 @@ export class EntradaTecladoRaton implements Entrada {
     this.pitch = Math.max(-LIMITE_PITCH, Math.min(LIMITE_PITCH, this.pitch + dPitch));
   }
 
-  get mover(): { x: number; z: number } {
-    const t = (s: Set<string>) => [...s].some((k) => this.teclas.has(k));
-    const x = (t(DERECHA) ? 1 : 0) - (t(IZQUIERDA) ? 1 : 0) + this.manual.x;
-    const z = (t(ADELANTE) ? 1 : 0) - (t(ATRAS) ? 1 : 0) + this.manual.z;
-    const c = (v: number) => Math.max(-1, Math.min(1, v));
-    return { x: c(x), z: c(z) };
+  /** Suelta todo lo pulsado (p. ej. al perder el foco o reiniciar). */
+  soltarTodo(): void {
+    for (const f of this.fuentes) Object.assign(f, fuenteVacia());
+    this.salto = false;
   }
 }

@@ -1,0 +1,36 @@
+/* Controles táctiles. Todo respeta las zonas seguras (muescas, esquinas redondeadas). */
+#tactil { position: fixed; inset: 0; pointer-events: none; display: none; touch-action: none; }
+.tactil #tactil { display: block; }
+#tactil * { touch-action: none; -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+
+#tactil .joy-base, #tactil .joy-palo {
+  position: absolute; border-radius: 50%; pointer-events: none; opacity: 0; transition: opacity .12s;
+  transform: translate(-50%, -50%);
+}
+#tactil .joy-base { width: 120px; height: 120px; border: 2px solid rgba(255,255,255,.35); background: rgba(255,255,255,.08); }
+#tactil .joy-palo { width: 56px; height: 56px; background: rgba(255,255,255,.4); border: 2px solid rgba(255,255,255,.6); }
+#tactil .joy-base.activo, #tactil .joy-palo.activo { opacity: 1; }
+#tactil .joy-palo.correr { background: rgba(255,200,80,.6); border-color: rgba(255,220,120,.9); }
+/* Pista de dónde empieza el joystick, visible hasta que se toca por primera vez. */
+#tactil .pista { position: absolute; left: calc(env(safe-area-inset-left, 0px) + 12vw); bottom: calc(env(safe-area-inset-bottom, 0px) + 18vh);
+  width: 96px; height: 96px; margin-left: -48px; border-radius: 50%; border: 2px dashed rgba(255,255,255,.22); }
+#tactil.usado .pista { display: none; }
+
+#tactil .boton {
+  position: absolute; pointer-events: auto; width: 68px; height: 68px; border-radius: 50%;
+  border: 2px solid rgba(255,255,255,.45); background: rgba(20,24,32,.45); color: #fff;
+  font: 600 12px/1 system-ui, sans-serif; display: flex; align-items: center; justify-content: center;
+  text-transform: uppercase; letter-spacing: .04em;
+}
+#tactil .boton.pulsado { background: rgba(255,255,255,.35); }
+#tactil .boton.saltar { right: calc(env(safe-area-inset-right, 0px) + 18px); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); }
+#tactil .boton.agachar { font-size: 10px; right: calc(env(safe-area-inset-right, 0px) + 100px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); width: 58px; height: 58px; }
+
+/* Aviso en vertical: el juego es solo horizontal. */
+#girar { position: fixed; inset: 0; z-index: 50; display: none; flex-direction: column; align-items: center; justify-content: center;
+  gap: 16px; background: #05060a; color: #dfe6f0; font: 18px system-ui, sans-serif; text-align: center; padding: 24px; }
+#girar .icono { width: 34px; height: 60px; border: 4px solid #dfe6f0; border-radius: 8px; animation: giro 2s ease-in-out infinite; }
+@keyframes giro { 0%, 30% { transform: rotate(0); } 70%, 100% { transform: rotate(-90deg); } }
+@media (orientation: portrait) { .tactil #girar { display: flex; } }
+
+.shot #tactil { display: none !important; }
