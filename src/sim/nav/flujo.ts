@@ -53,6 +53,12 @@ export class CampoFlujo {
     return true;
   }
 
+  /** Obliga a recalcular en la próxima llamada a `actualizar` (el campo estaba dormido). */
+  forzar(): void {
+    this.ultimo = -Infinity;
+    this.destino = -1;
+  }
+
   /** Olvida el destino y el reloj (al reiniciar la partida). */
   reiniciar(): void {
     this.reloj = 0;

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../nivel/tipos';
-import { ENEMIGOS } from '../datos/enemigos';
+import { ENEMIGOS, type TipoEnemigo } from '../datos/enemigos';
 import { nivelEstacion60, nivelSalaPasillo } from '../nav/nivelPrueba';
 import { GestorEnemigos } from './enemigos';
 import { MARGEN_GOLPE } from './reptador';
@@ -249,11 +249,6 @@ describe('gestor de enemigos', () => {
     expect(g.eventos.vaciar()).toEqual([]);
   });
 
-  it('rechaza tipos sin implementar', () => {
-    const g = new GestorEnemigos(nivelSalaPasillo());
-    expect(() => g.aparecer('coloso', [0, 0, 5])).toThrow();
-  });
-
   it('es determinista con la misma semilla', () => {
     const correr = (semilla: number) => {
       const g = new GestorEnemigos(nivelSalaPasillo(), { semilla });
@@ -321,6 +316,124 @@ describe('gestor de enemigos', () => {
     console.log(`Presupuesto: ${medio.toFixed(3)} ms/paso, ${recalc} recálculos del flujo en ${(N * DT).toFixed(0)} s`);
     expect(g.vivos.length).toBe(15);
     expect(recalc).toBeLessThanOrEqual(Math.ceil((N * DT) / 0.25) + 1);
+    expect(medio).toBeLessThan(1);
+  });
+});
+
+const MEZCLA: readonly TipoEnemigo[] = [
+  'reptador', 'escupidor', 'coloso', 'reptador', 'escupidor', 'reptador', 'reptador', 'escupidor',
+  'reptador', 'reptador', 'escupidor', 'reptador', 'coloso', 'reptador', 'escupidor',
+];
+
+describe('mezcla de los tres drones', () => {
+  it('admite los tres tipos dentro del mismo límite de 15', () => {
+    const g = new GestorEnemigos(nivelEstacion60());
+    for (const t of ['reptador', 'escupidor', 'coloso'] as const) expect(ENEMIGOS[t].implementado).toBe(true);
+    for (let k = 0; k < 15; k++) expect(g.aparecer(MEZCLA[k], [-25 + k * 0.1, 0, -25])).not.toBeNull();
+    expect(g.aparecer('coloso', [0, 0, 0])).toBeNull();
+    expect(g.aparecer('reptador', [0, 0, 0])).toBeNull();
+    expect(g.activos).toBe(15);
+    expect(g.vivos.map((d) => d.tipo).filter((t) => t === 'coloso')).toHaveLength(2);
+  });
+
+  it('15 drones de los tres tipos no se solapan ni atraviesan paredes', () => {
+    const nivel = nivelSalaPasillo();
+    const g = new GestorEnemigos(nivel, { semilla: 12 });
+    const j = jugador(-6, 8);
+    MEZCLA.forEach((t, k) => g.aparecer(t, [-8 + (k % 5) * 3.5, 0, 1.5 + Math.floor(k / 5) * 2.5]));
+    expect(g.vivos.length).toBe(15);
+    const muros = nivel.colisiones.filter((c) => c.max[1] > 0.3 && c.min[1] < 2.2);
+    let peorSolape = 0;
+    let peorPared = 0;
+    for (let i = 0; i < 60 * 25; i++) {
+      // El jugador se pasea por la sala y se mete al pasillo.
+      const t = i * DT;
+      j.pos[0] = Math.sin(t * 0.5) * 7 * (t % 20 < 12 ? 1 : 0);
+      j.pos[2] = t % 20 < 12 ? 6 + Math.cos(t * 0.4) * 3 : -6;
+      g.paso(DT, j);
+      g.eventos.vaciar();
+      const v = g.vivos;
+      for (let a = 0; a < v.length; a++) {
+        for (let b = a + 1; b < v.length; b++) {
+          const d = Math.hypot(v[a].pos[0] - v[b].pos[0], v[a].pos[2] - v[b].pos[2]);
+          peorSolape = Math.max(peorSolape, v[a].radio + v[b].radio - d);
+        }
+        for (const c of muros) {
+          if (c.max[1] <= v[a].pos[1] + 0.3) continue;
+          const px = Math.max(c.min[0], Math.min(v[a].pos[0], c.max[0]));
+          const pz = Math.max(c.min[2], Math.min(v[a].pos[2], c.max[2]));
+          peorPared = Math.max(peorPared, v[a].radio - Math.hypot(v[a].pos[0] - px, v[a].pos[2] - pz));
+        }
+        expect(g.rejilla.sueloEn(v[a].pos[0], v[a].pos[2])).toBe(0);
+      }
+    }
+    expect(peorSolape).toBeLessThan(0.1); // en una sala atestada, contra las paredes, quedan solapes de pocos cm
+    expect(peorPared).toBeLessThan(0.02);
+  });
+
+  it('es determinista con la misma semilla, también con proyectiles y embestidas', () => {
+    const correrMezcla = (semilla: number) => {
+      const g = new GestorEnemigos(nivelEstacion60(), { semilla });
+      const j = jugador(-25, -25);
+      MEZCLA.forEach((t, k) => g.aparecer(t, [-27 + (k % 6) * 2, 0, -17 + Math.floor(k / 6) * 2]));
+      const log: string[] = [];
+      for (let i = 0; i < 60 * 20; i++) {
+        j.pos[0] = -25 + Math.sin(i * 0.01) * 3;
+        g.paso(DT, j);
+        if (i === 300) g.vivos[1]?.recibirDano(40, [0, 0, 0]);
+        for (const e of g.eventos.vaciar()) log.push(JSON.stringify(e));
+      }
+      return { log, pos: g.drones.map((d) => [...d.pos, d.estado]) };
+    };
+    const a = correrMezcla(21);
+    const b = correrMezcla(21);
+    expect(a).toEqual(b);
+    expect(a.log.some((e) => e.includes('proyectil_disparo'))).toBe(true);
+    expect(correrMezcla(22).pos).not.toEqual(a.pos);
+  });
+
+  it('el reinicio repite exactamente la misma partida con los tres tipos', () => {
+    const g = new GestorEnemigos(nivelSalaPasillo(), { semilla: 5 });
+    const jugarla = () => {
+      const j = jugador(-2, 5);
+      MEZCLA.slice(0, 9).forEach((t, k) => g.aparecer(t, [-8 + k, 0, 7]));
+      const log: string[] = [];
+      for (let i = 0; i < 600; i++) {
+        g.paso(DT, j);
+        for (const e of g.eventos.vaciar()) log.push(JSON.stringify(e));
+      }
+      return [log, g.drones.map((d) => [...d.pos])];
+    };
+    const a = jugarla();
+    g.reiniciar();
+    expect(g.proyectiles.activos).toBe(0);
+    expect(jugarla()).toEqual(a);
+  });
+
+  it('15 drones mezclados en 60 × 60 m: menos de 1 ms por paso de media', () => {
+    const g = new GestorEnemigos(nivelEstacion60(), { semilla: 9 });
+    const j = jugador(-25, -25);
+    for (let k = 0; k < 15; k++) g.aparecer(MEZCLA[k], [-25 + (k % 6) * 10, 0, 25 - Math.floor(k / 6) * 10]);
+    const mover = (i: number) => {
+      const t = i * DT;
+      j.pos[0] = -25 + ((t * 3) % 50);
+      j.pos[2] = Math.min(25, -25 + Math.floor((t * 3) / 50) * 10);
+    };
+    for (let i = 0; i < 120; i++) {
+      mover(i);
+      g.paso(DT, j);
+      g.eventos.vaciar();
+    }
+    const N = 1800;
+    const t0 = performance.now();
+    for (let i = 120; i < 120 + N; i++) {
+      mover(i);
+      g.paso(DT, j);
+      g.eventos.vaciar();
+    }
+    const medio = (performance.now() - t0) / N;
+    console.log(`Presupuesto mezcla: ${medio.toFixed(3)} ms/paso`);
+    expect(g.vivos.length).toBe(15);
     expect(medio).toBeLessThan(1);
   });
 });

@@ -5,7 +5,7 @@ import { Arsenal, MundoRayos, PUNTERIA_POR_DEFECTO, evaluarPunteria } from '../a
 import type { EntradaArsenal, EventoArma, ResultadoPunteria } from '../armas';
 import { Azar } from '../azar';
 import type { ArmaId } from '../datos/armas';
-import { ENEMIGOS, type TipoEnemigo } from '../datos/enemigos';
+import type { TipoEnemigo } from '../datos/enemigos';
 import { GestorEnemigos } from '../enemigos';
 import { Director, Marcador } from '../oleadas';
 import type { AlmacenMarca, DatosOleada, EstadoDirector, PuntoAparicion } from '../oleadas';
@@ -44,11 +44,6 @@ export interface OpcionesPartida {
   maxActivos?: number;
   /** Puntos de aparición; por omisión los del nivel o los de reserva. */
   puntos?: readonly PuntoAparicion[];
-  /**
-   * Los tipos de enemigo sin comportamiento (escupidor, coloso) se sustituyen por reptadores
-   * en lugar de lanzar un error. Por omisión, sí.
-   */
-  sustituirNoImplementados?: boolean;
 }
 
 export type FasePartida = EstadoDirector;
@@ -97,13 +92,11 @@ export class Partida {
   punteria: ResultadoPunteria = { objetivo: null, disparoAutomatico: false, friccion: 1 };
 
   private readonly colaArmas = new ColaEventos<EventoArma>();
-  private readonly sustituir: boolean;
   private gatilloAutoPrevio = false;
   private yaw = 0;
 
   constructor(nivel: NivelPartida, op: OpcionesPartida = {}) {
     this.semilla = op.semilla ?? 1;
-    this.sustituir = op.sustituirNoImplementados ?? true;
     this.disparoAutomatico = op.disparoAutomatico ?? false;
     this.mundo = new MundoRayos(nivel.colisiones);
     this.gestor = new GestorEnemigos(nivel, { semilla: this.semilla, maxActivos: op.maxActivos });
@@ -207,10 +200,6 @@ export class Partida {
   }
 
   private aparecer(tipo: TipoEnemigo, pos: Vec3): boolean {
-    if (!ENEMIGOS[tipo].implementado) {
-      if (!this.sustituir) throw new Error(`Enemigo sin implementar: ${tipo}`);
-      tipo = 'reptador';
-    }
     return this.gestor.aparecer(tipo, pos) !== null;
   }
 
