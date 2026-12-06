@@ -18,6 +18,8 @@ export interface OpcionesRejilla {
 export interface NivelNav {
   limites: { min: Vec3; max: Vec3 };
   colisiones: readonly CajaColision[];
+  /** Si se da, su altura marca el suelo de referencia. */
+  inicio?: { pos: Vec3 };
 }
 
 const SIN_SUELO = -Infinity;
@@ -59,7 +61,8 @@ export class Rejilla {
     this.transitable = new Uint8Array(n);
     this.suelo = new Float32Array(n).fill(SIN_SUELO);
 
-    const yBase = min[1];
+    // El suelo de referencia es el del punto de inicio; `limites.min` puede quedar por debajo (fosos, rejillas).
+    const yBase = nivel.inicio ? nivel.inicio.pos[1] : min[1];
     const cajas = nivel.colisiones;
 
     // 1) Suelo: cajas cuya cara superior está cerca de la base del nivel y cubren el centro de la celda.

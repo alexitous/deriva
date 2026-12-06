@@ -34,13 +34,12 @@ describe('validarNivel', () => {
     expect(validarNivel(n).some((m) => m.startsWith('luces[0]'))).toBe(true);
   });
 
-  it('el nivel provisional tiene sala y pasillo con las medidas pedidas', () => {
+  it('el nivel real tiene suelo bajo el punto de inicio', () => {
     const n = base();
-    const l = n.limites;
-    expect(l.max[1] - l.min[1]).toBe(3);
-    // Sala de 8 m de ancho (entre las paredes interiores x = ±4).
-    expect(n.colisiones.some((c) => c.max[0] === -4 && c.min[0] === -4.5)).toBe(true);
-    // Pasillo de 2,5 m de ancho (paredes interiores x = ±1,25), 12 m de largo (z -15..-3).
-    expect(n.colisiones.some((c) => c.max[0] === -1.25 && c.min[2] === -15.5)).toBe(true);
+    const [x, y, z] = n.inicio.pos;
+    const hay = n.colisiones.some(
+      (c) => x >= c.min[0] && x <= c.max[0] && z >= c.min[2] && z <= c.max[2] && Math.abs(c.max[1] - y) < 0.05,
+    );
+    expect(hay).toBe(true);
   });
 });

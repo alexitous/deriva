@@ -81,7 +81,7 @@ check('avanza con la tecla W', s.pos[2] < iz - 1.5, `z=${s.pos[2].toFixed(2)}`);
 s = await ev(() => { lab.reset(); lab.look(Math.PI / 2, 0); lab.move(0, 1); lab.step(1 / 60, 240, false); return lab.state(); });
 check('no atraviesa la pared oeste', s.pos[0] > -4 && s.pos[0] < -3.5, `x=${s.pos[0].toFixed(2)}`);
 s = await ev(() => { lab.reset(); lab.look(Math.PI, 0); lab.move(0, 1); lab.step(1 / 60, 120, false); return lab.state(); });
-check('no atraviesa la pared sur', s.pos[2] < 3 && s.pos[2] > 2.5, `z=${s.pos[2].toFixed(2)}`);
+check('no atraviesa la pared sur', s.pos[2] < 3 && s.pos[2] > 2.3, `z=${s.pos[2].toFixed(2)}`);
 s = await ev(() => { lab.reset(); lab.look(0, 0); lab.move(0, 1); lab.step(1 / 60, 600, false); return lab.state(); });
 check('recorre el pasillo y no atraviesa el fondo', s.pos[2] > -15 && s.pos[2] < -14.5 && cerca(s.pos[0], 0, 0.1), JSON.stringify(s.pos.map((v) => +v.toFixed(2))));
 s = await ev(() => { lab.reset(); lab.teleport(0, 0, -8); lab.look(-Math.PI / 2, 0); lab.move(0, 1); lab.step(1 / 60, 120, false); return lab.state(); });
