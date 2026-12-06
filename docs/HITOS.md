@@ -146,7 +146,10 @@ Se actualiza al cerrar cada tarea.
 - H0.3 — hecha y fusionada
 - H0.4 — hecha y fusionada
 - H0.6 — publicada (https://alexitous.github.io/deriva/, 60 fps en el móvil de Alex)
-- H0.7, H1.2a — en curso
+- H0.7 — en curso
+- H1.2a — rehecha por el orquestador como fusil M74-A «Cerbero» a partir del concepto de Alex; generación final en curso
+- H1.5 — en curso (ampliada: conecta la partida, HUD, disparo y vista provisional de drones)
+- H1.4a (modelo del reptador) — encargo escrito, sale cuando el fusil esté fusionado
 - H0.8 — a la espera de H0.7
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
