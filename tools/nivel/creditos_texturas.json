@@ -1,0 +1,179 @@
+{
+ "suelo_metal": {
+  "id": "metal_plate",
+  "nombre": "Metal Plate",
+  "autores": [
+   "Rob Tuytel"
+  ],
+  "tamano_mm": [
+   500,
+   500
+  ],
+  "url": "https://polyhaven.com/a/metal_plate",
+  "licencia": "CC0"
+ },
+ "pared_panel": {
+  "id": "rusty_metal_sheet",
+  "nombre": "Rusty Metal Sheet",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   1999.9996423721313,
+   1999.9996423721313
+  ],
+  "url": "https://polyhaven.com/a/rusty_metal_sheet",
+  "licencia": "CC0"
+ },
+ "pared_baja": {
+  "id": "painted_concrete_02",
+  "nombre": "Painted Concrete 02",
+  "autores": [
+   "Rob Tuytel"
+  ],
+  "tamano_mm": [
+   4000,
+   4000
+  ],
+  "url": "https://polyhaven.com/a/painted_concrete_02",
+  "licencia": "CC0"
+ },
+ "estructura": {
+  "id": "green_metal_rust",
+  "nombre": "Green Metal Rust",
+  "autores": [
+   "Rob Tuytel"
+  ],
+  "tamano_mm": [
+   1000,
+   1000
+  ],
+  "url": "https://polyhaven.com/a/green_metal_rust",
+  "licencia": "CC0"
+ },
+ "techo": {
+  "id": "painted_metal_shutter",
+  "nombre": "Painted Metal Shutter",
+  "autores": [
+   "Dario Barresi",
+   "Rico Cilliers",
+   "Charlotte Baglioni"
+  ],
+  "tamano_mm": [
+   2000,
+   2000
+  ],
+  "url": "https://polyhaven.com/a/painted_metal_shutter",
+  "licencia": "CC0"
+ },
+ "conducto": {
+  "id": "corrugated_iron_02",
+  "nombre": "Corrugated Iron 02",
+  "autores": [
+   "Jenelle van Heerden",
+   "Sergej Majboroda"
+  ],
+  "tamano_mm": [
+   2700.000047683716,
+   2700.000047683716
+  ],
+  "url": "https://polyhaven.com/a/corrugated_iron_02",
+  "licencia": "CC0"
+ },
+ "tuberia": {
+  "id": "rusty_painted_metal",
+  "nombre": "Rusty Painted Metal",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   2200.000047683716,
+   2200.000047683716
+  ],
+  "url": "https://polyhaven.com/a/rusty_painted_metal",
+  "licencia": "CC0"
+ },
+ "puerta": {
+  "id": "blue_metal_plate",
+  "nombre": "Blue Metal Plate",
+  "autores": [
+   "Rob Tuytel"
+  ],
+  "tamano_mm": [
+   2500,
+   2500
+  ],
+  "url": "https://polyhaven.com/a/blue_metal_plate",
+  "licencia": "CC0"
+ },
+ "plastico": {
+  "id": "weathered_pvc_tank",
+  "nombre": "Weathered Pvc Tank",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   985.4300022125244,
+   985.433042049408
+  ],
+  "url": "https://polyhaven.com/a/weathered_pvc_tank",
+  "licencia": "CC0"
+ },
+ "fondo": {
+  "id": "concrete_tile_facade",
+  "nombre": "Concrete Tile Facade",
+  "autores": [
+   "Charlotte Baglioni"
+  ],
+  "tamano_mm": [
+   2089.9999141693115,
+   2089.9999141693115
+  ],
+  "url": "https://polyhaven.com/a/concrete_tile_facade",
+  "licencia": "CC0"
+ },
+ "luz_techo": {
+  "id": "weathered_pvc_tank",
+  "nombre": "Weathered Pvc Tank",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   985.4300022125244,
+   985.433042049408
+  ],
+  "url": "https://polyhaven.com/a/weathered_pvc_tank",
+  "licencia": "CC0"
+ },
+ "luz_tenue": {
+  "id": "weathered_pvc_tank",
+  "nombre": "Weathered Pvc Tank",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   985.4300022125244,
+   985.433042049408
+  ],
+  "url": "https://polyhaven.com/a/weathered_pvc_tank",
+  "licencia": "CC0"
+ },
+ "luz_emergencia": {
+  "id": "weathered_pvc_tank",
+  "nombre": "Weathered Pvc Tank",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "tamano_mm": [
+   985.4300022125244,
+   985.433042049408
+  ],
+  "url": "https://polyhaven.com/a/weathered_pvc_tank",
+  "licencia": "CC0"
+ },
+ "pantalla": {
+  "id": null,
+  "nombre": "Interfaz de terminal (generada por texturas.py)",
+  "licencia": "CC0 (propia)"
+ }
+}
