@@ -1,0 +1,52 @@
+{
+ "calidad": "final",
+ "segundos": 1699,
+ "tiempos": {
+  "geometria": 4,
+  "uv": 10,
+  "horneado": 969,
+  "texturas": 974,
+  "glb": 974,
+  "renders_estudio": 1536,
+  "renders_pasillo": 1699
+ },
+ "triangulos": {
+  "torso": 7200,
+  "cabeza": 1848,
+  "nucleo": 716,
+  "testigo": 92,
+  "brazo_i_hombro": 1432,
+  "brazo_i_antebrazo": 888,
+  "brazo_i_maza": 1240,
+  "brazo_d_hombro": 1432,
+  "brazo_d_antebrazo": 828,
+  "brazo_d_pinza": 1380,
+  "pierna_i_muslo": 820,
+  "pierna_i_tibia": 1128,
+  "pierna_i_pie": 1416,
+  "pierna_d_muslo": 820,
+  "pierna_d_tibia": 1128,
+  "pierna_d_pie": 1416,
+  "total": 23784
+ },
+ "texturas_bytes": {
+  "coloso_col.webp": 518152,
+  "coloso_emi.webp": 6246,
+  "coloso_nor.webp": 126232,
+  "coloso_orm.webp": 265454
+ },
+ "texturas_total": 916084,
+ "glb_bytes": 1552172,
+ "ocupacion_uv": 0.427,
+ "texeles_mm_visibles": 0.27,
+ "dimensiones": {
+  "largo": 1.255,
+  "ancho": 1.538,
+  "alto": 2.16,
+  "radio_planta": 1.057,
+  "radio_simulacion": 0.75,
+  "altura_simulacion": 2.2
+ },
+ "mallas": 16,
+ "errores": []
+}

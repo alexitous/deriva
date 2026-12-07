@@ -156,7 +156,8 @@ Se actualiza al cerrar cada tarea.
 - H2.7 — hecha y fusionada: recogidas, tienda en la consola, fusil inicial, apariciones lejanas (publicada). Pendiente: el coloso no cabe en las apariciones del oeste; `terminales` y `apariciones` de estacion.json están a mano y el generador del nivel no los escribe; la tienda se abre antes de la oleada 1
 - H1.9 — hecha y fusionada: arma y drones ajustados a la exposición nueva, LOD del reptador (178.000 triángulos con 15), máximo 3 luces (publicada). Pendiente: el fusil queda demasiado negro, la linterna aclara demasiado al dron
 - H2.3a — hecha y fusionada: modelo del escupidor KS-12 (13.299 triángulos, 18 partes); sin cargar en el juego todavía
-- H2.3b (modelo del coloso, Opus) — en curso
+- H2.3b — hecha y fusionada: modelo del coloso KM-C2 (23.784 triángulos, 16 partes); sin cargar en el juego todavía
+- H2.3c (escupidor y coloso cargados y animados en el juego, Opus) — en curso
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
