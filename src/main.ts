@@ -137,6 +137,8 @@ if (captura) {
     }
     requestAnimationFrame(marco);
   };
-  requestAnimationFrame(marco);
   instalarLab({ jugador, entrada, tactil, vista, avanzar, dibujar, reiniciar: combateJuego.reiniciarTodo, linterna, fps: () => fps, combate: combateJuego });
+  // `?diag`: en lugar de jugar, mide el rendimiento por fases en este dispositivo y muestra una tabla.
+  if (params.has('diag')) void import('./diag').then((m) => m.diagnostico({ vista, avanzar, dibujar }));
+  else requestAnimationFrame(marco);
 }
