@@ -610,6 +610,23 @@ export class VistaArma {
     else u.uTinte.value.lerp(this.tinteObjetivo, f);
   }
 
+  /**
+   * Boca del arma en el mundo vista desde la cámara principal (`out`): el punto de la escena que cae
+   * en pantalla sobre la boca dibujada (el arma tiene su propio campo de visión) y a su misma
+   * profundidad. Para que las trazadoras salgan de ella. Devuelve false sin modelo.
+   */
+  bocaEnMundo(cam: THREE.PerspectiveCamera, out: THREE.Vector3): boolean {
+    if (!this.bocaNodo || !this.datos) return false;
+    this.bocaNodo.getWorldPosition(out).applyMatrix4(this.camara.matrixWorldInverse);
+    const z = out.z;
+    if (!(z < -0.01)) return false;
+    out.applyMatrix4(this.camara.projectionMatrix); // NDC en la pasada del arma
+    const ndcZ = this.v.set(0, 0, z).applyMatrix4(cam.projectionMatrix).z;
+    out.z = ndcZ;
+    out.applyMatrix4(cam.projectionMatrixInverse).applyMatrix4(cam.matrixWorld);
+    return Number.isFinite(out.x + out.y + out.z);
+  }
+
   // ───────────────────────────── lab ─────────────────────────────
 
   estado(): EstadoArmaVista {
