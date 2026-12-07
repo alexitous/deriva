@@ -96,6 +96,8 @@ export class Sacudida {
   /** Avanza el muelle `dt` segundos. */
   paso(dt: number): void {
     if (!this.on || !(dt > 0)) return;
+    // en reposo no hay nada que integrar (lo normal: casi todos los fotogramas)
+    if (this.quieta()) return;
     const w = Math.sqrt(RIGIDEZ);
     const c = 2 * AMORTIGUAMIENTO * w;
     let resto = Math.min(dt, 2);
@@ -114,7 +116,15 @@ export class Sacudida {
       }
     }
     // Reposo: por debajo de una décima de milímetro se da por quieta.
-    if (this.p.every((x) => Math.abs(x) < 1e-4) && this.v.every((x) => Math.abs(x) < 1e-3)) this.limpiar();
+    let quieta = true;
+    for (let i = 0; i < 4; i++) if (Math.abs(this.p[i]) >= 1e-4 || Math.abs(this.v[i]) >= 1e-3) quieta = false;
+    if (quieta) this.limpiar();
+  }
+
+  /** Todo a cero (sin impulsos pendientes). */
+  private quieta(): boolean {
+    for (let i = 0; i < 4; i++) if (this.p[i] !== 0 || this.v[i] !== 0) return false;
+    return true;
   }
 
   get desplazamiento(): Desplazamiento {

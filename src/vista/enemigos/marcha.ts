@@ -102,7 +102,8 @@ export class Marcha {
 
   /** Punto neutro del pie `i` en el mundo, en `out`. */
   neutroMundo(i: number, r: Raiz, out: V3): V3 {
-    const [nx, nz] = this.cfg.neutros[i];
+    const ni = this.cfg.neutros[i];
+    const nx = ni[0], nz = ni[1];
     const e = this.cfg.escala;
     const c = Math.cos(r.yaw), s = Math.sin(r.yaw);
     out[0] = r.x + (nx * c + nz * s) * e;
@@ -172,7 +173,7 @@ export class Marcha {
 
     // 1. Pies en el aire: vuelan hacia el punto donde estará su neutro al posarse, más el adelanto.
     //    Si el otro trípode va a pasarse de media zancada antes de que este se pose, el vuelo se acorta.
-    for (const g of [0, 1]) {
+    for (let g = 0; g < 2; g++) {
       const otro = 1 - g;
       let resto = Infinity;
       for (const i of cfg.grupos[g]) if (!this.pies[i].apoyado) resto = Math.min(resto, this.pies[i].dur - this.pies[i].t);
@@ -257,12 +258,16 @@ export class Marcha {
   }
 
   private yawPrevio: number | null = null;
-  /** Distancia del centro al neutro más lejano, m (para la velocidad de giro). */
+  /** Distancia del centro al neutro más lejano, m (para la velocidad de giro; se calcula una vez). */
   private get radioNeutro(): number {
-    let m = 0;
-    for (const [x, z] of this.cfg.neutros) m = Math.max(m, Math.hypot(x, z));
-    return m * this.cfg.escala;
+    if (this.radioNeutroCache < 0) {
+      let m = 0;
+      for (const [x, z] of this.cfg.neutros) m = Math.max(m, Math.hypot(x, z));
+      this.radioNeutroCache = m * this.cfg.escala;
+    }
+    return this.radioNeutroCache;
   }
+  private radioNeutroCache = -1;
 
   private grupoApoyado(g: number): boolean {
     for (const i of this.cfg.grupos[g]) if (!this.pies[i].apoyado) return false;

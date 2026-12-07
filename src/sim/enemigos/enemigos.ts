@@ -7,6 +7,7 @@ import { ENEMIGOS, type TipoEnemigo } from '../datos/enemigos';
 import { CampoFlujo } from '../nav/flujo';
 import { Rejilla, type NivelNav } from '../nav/rejilla';
 import { ColaEventos } from '../tipos';
+import { perfil } from '../perfil';
 import { Coloso } from './coloso';
 import { Dron, type ContextoDron, type Navegacion } from './dron';
 import { Escupidor } from './escupidor';
@@ -15,6 +16,12 @@ import { Reptador } from './reptador';
 import type { EventoEnemigo, JugadorObjetivo } from './tipos';
 
 export const MAX_ACTIVOS = 15;
+
+// Bloques del perfil de CPU (`window.lab.perfil()`).
+const B_FLUJO = perfil.bloque('sim.navegacion');
+const B_DRONES = perfil.bloque('sim.drones');
+const B_SEPARAR = perfil.bloque('sim.separacion');
+const B_PROYECTILES = perfil.bloque('sim.proyectiles');
 
 export interface OpcionesGestor {
   semilla?: number;
@@ -71,6 +78,11 @@ export class GestorEnemigos implements ContextoDron {
   private readonly intervalo: number;
   private readonly navs: NavRadio[] = [];
   private readonly listaVivos: Dron[] = [];
+  /** Drones que ocupan sitio al empezar el paso, en el orden de `drones` (ninguno empieza a ocupar dentro del paso). */
+  private readonly listaOcupantes: Dron[] = [];
+  /** Posición de cada ocupante al empezar cada vuelta de la separación. */
+  private readonly antesX: Float64Array;
+  private readonly antesZ: Float64Array;
   private siguienteId = 1;
 
   constructor(nivel: NivelNav, op: OpcionesGestor = {}) {
@@ -88,6 +100,8 @@ export class GestorEnemigos implements ContextoDron {
       for (let i = 0; i < this.maxActivos; i++) d.push(FABRICAS[t]());
     }
     this.drones = d;
+    this.antesX = new Float64Array(d.length);
+    this.antesZ = new Float64Array(d.length);
     const n0 = this.navs[0];
     this.rejilla = n0.rejilla;
     this.flujo = n0.flujo;
@@ -116,6 +130,14 @@ export class GestorEnemigos implements ContextoDron {
     return this.listaVivos;
   }
 
+  /**
+   * Drones que ocupaban sitio al empezar el paso en curso, en el mismo orden que `drones` (para
+   * separarse sin recorrer los 45 huecos). Quien lo recorra debe seguir mirando `ocupa`.
+   */
+  get ocupantes(): readonly Dron[] {
+    return this.listaOcupantes;
+  }
+
   /** Huecos ocupados (vivos o muriendo). */
   get activos(): number {
     let n = 0;
@@ -139,10 +161,14 @@ export class GestorEnemigos implements ContextoDron {
 
   /** Un paso de simulación de todos los enemigos. */
   paso(dt: number, jugador: JugadorObjetivo): void {
+    let t = perfil.ahora();
+    const oc = this.listaOcupantes;
+    oc.length = 0;
+    for (const d of this.drones) if (d.ocupa) oc.push(d);
     // Solo se recalculan los campos de flujo cuyo radio tiene algún dron; al despertar uno
     // dormido se fuerza el recálculo para no usar un campo viejo.
     for (const n of this.navs) n.usos = 0;
-    for (const d of this.drones) if (d.ocupa) this.navPara(d).usos++;
+    for (const d of oc) this.navPara(d).usos++;
     for (const n of this.navs) {
       if (n.usos > 0) {
         if (!n.activo) n.flujo.forzar();
@@ -150,9 +176,16 @@ export class GestorEnemigos implements ContextoDron {
       }
       n.activo = n.usos > 0;
     }
-    for (const d of this.drones) d.paso(dt, jugador, this);
+    B_FLUJO.sumar(t);
+    t = perfil.ahora();
+    for (const d of this.drones) if (d.estado !== 'inactivo') d.paso(dt, jugador, this);
+    B_DRONES.sumar(t);
+    t = perfil.ahora();
     this.separar(jugador);
+    B_SEPARAR.sumar(t);
+    t = perfil.ahora();
     this.proyectiles.paso(dt, jugador);
+    B_PROYECTILES.sumar(t);
     this.rehacerVivos();
   }
 
@@ -169,6 +202,7 @@ export class GestorEnemigos implements ContextoDron {
     this.azar = new Azar(this.semilla);
     this.siguienteId = 1;
     this.listaVivos.length = 0;
+    this.listaOcupantes.length = 0;
   }
 
   private navPara(d: Dron): NavRadio {
@@ -178,19 +212,24 @@ export class GestorEnemigos implements ContextoDron {
 
   /** Separación dura: ningún par de drones ni dron-jugador se solapa (salvo lo que impidan las paredes). */
   private separar(jugador: JugadorObjetivo): void {
-    const ds = this.drones;
+    // Solo los que ocupan sitio, en el orden de `drones`: los mismos pares en el mismo orden que
+    // recorriendo todos los huecos (ninguno deja de ocupar sitio aquí dentro).
+    const ds = this.listaOcupantes;
     const n = ds.length;
     for (let it = 0; it < 8; it++) {
       let algo = false;
+      for (let i = 0; i < n; i++) { this.antesX[i] = ds[i].pos[0]; this.antesZ[i] = ds[i].pos[2]; }
       for (let i = 0; i < n; i++) {
         const a = ds[i];
-        if (!a.ocupa) continue;
+        const pa = a.pos;
+        const ra = a.radio;
         for (let j = i + 1; j < n; j++) {
           const b = ds[j];
-          if (!b.ocupa) continue;
-          let ex = b.pos[0] - a.pos[0];
-          let ez = b.pos[2] - a.pos[2];
-          const R = a.radio + b.radio;
+          const pb = b.pos;
+          let ex = pb[0] - pa[0];
+          let ez = pb[2] - pa[2];
+          const rb = b.radio;
+          const R = ra + rb;
           let q = ex * ex + ez * ez;
           if (q >= R * R) continue;
           if (q < 1e-12) {
@@ -202,31 +241,36 @@ export class GestorEnemigos implements ContextoDron {
           }
           const dist = Math.sqrt(q);
           // Reparto por masa (∝ radio²): el coloso apenas se mueve y los pequeños ceden.
-          const ma = a.radio * a.radio;
-          const mb = b.radio * b.radio;
+          const ma = ra * ra;
+          const mb = rb * rb;
           const k = (R - dist) / dist;
           const wa = mb / (ma + mb);
           const wb = ma / (ma + mb);
-          a.pos[0] -= ex * k * wa;
-          a.pos[2] -= ez * k * wa;
-          b.pos[0] += ex * k * wb;
-          b.pos[2] += ez * k * wb;
+          pa[0] -= ex * k * wa;
+          pa[2] -= ez * k * wa;
+          pb[0] += ex * k * wb;
+          pb[2] += ez * k * wb;
           algo = true;
         }
         // Tampoco se meten dentro del jugador.
-        const ex = a.pos[0] - jugador.pos[0];
-        const ez = a.pos[2] - jugador.pos[2];
-        const R = a.radio + jugador.radio;
+        const ex = pa[0] - jugador.pos[0];
+        const ez = pa[2] - jugador.pos[2];
+        const R = ra + jugador.radio;
         const q = ex * ex + ez * ez;
         if (q < R * R && q > 1e-12) {
           const dist = Math.sqrt(q);
           const k = (R - dist) / dist;
-          a.pos[0] += ex * k;
-          a.pos[2] += ez * k;
+          pa[0] += ex * k;
+          pa[2] += ez * k;
           algo = true;
         }
       }
-      for (const d of ds) if (d.ocupa) this.contenerEnSuelo(d);
+      // Solo hace falta volver a asentar a los que se han movido en esta vuelta (los demás ya lo están).
+      for (let i = 0; i < n; i++) {
+        const p = ds[i].pos;
+        if (it > 0 && p[0] === this.antesX[i] && p[2] === this.antesZ[i]) continue;
+        this.contenerEnSuelo(ds[i]);
+      }
       if (!algo) break;
     }
   }

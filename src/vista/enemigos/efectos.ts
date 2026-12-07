@@ -7,6 +7,8 @@
 // total, no tres por tipo).
 import * as THREE from 'three';
 import type { Azar } from '../../sim/azar';
+import { subirRango } from './fundido';
+import type { Dron } from '../../sim/enemigos';
 
 function cuadrado(): THREE.InstancedBufferGeometry {
   const g = new THREE.InstancedBufferGeometry();
@@ -28,6 +30,7 @@ export class Manchas {
   readonly malla: THREE.Mesh;
   private readonly geo: THREE.InstancedBufferGeometry;
   private readonly datos: THREE.InstancedBufferAttribute;
+  private readonly rango = { start: 0, count: 0 };
   private n = 0;
 
   constructor(private readonly capacidad: number) {
@@ -77,7 +80,7 @@ export class Manchas {
   terminar(): void {
     this.geo.instanceCount = this.n;
     this.malla.visible = this.n > 0;
-    if (this.n) this.datos.needsUpdate = true;
+    subirRango(this.datos, this.rango, this.n * 4);
   }
 }
 
@@ -87,6 +90,7 @@ export class Halos {
   private readonly geo: THREE.InstancedBufferGeometry;
   private readonly centro: THREE.InstancedBufferAttribute;
   private readonly color: THREE.InstancedBufferAttribute;
+  private readonly rangos = [{ start: 0, count: 0 }, { start: 0, count: 0 }];
   private n = 0;
 
   constructor(private readonly capacidad: number) {
@@ -144,10 +148,8 @@ export class Halos {
   terminar(): void {
     this.geo.instanceCount = this.n;
     this.malla.visible = this.n > 0;
-    if (this.n) {
-      this.centro.needsUpdate = true;
-      this.color.needsUpdate = true;
-    }
+    subirRango(this.centro, this.rangos[0], this.n * 3);
+    subirRango(this.color, this.rangos[1], this.n * 4);
   }
 }
 
@@ -167,6 +169,9 @@ export class Chispas {
   private readonly lista: Chispa[] = [];
   private readonly mat: THREE.ShaderMaterial;
   private readonly v2 = new THREE.Vector2();
+  private readonly rangos = [{ start: 0, count: 0 }, { start: 0, count: 0 }, { start: 0, count: 0 }];
+  /** Chispas que hay en la GPU (para no volver a subir una lista vacía). */
+  private subidas = -1;
 
   constructor(private readonly max: number, private readonly azar: Azar) {
     const g = new THREE.BufferGeometry();
@@ -261,6 +266,7 @@ export class Chispas {
   subir(): void {
     const l = this.lista;
     const j = l.length;
+    if (j === 0 && this.subidas === 0) return;
     const g = this.puntos.geometry;
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const col = g.getAttribute('color') as THREE.BufferAttribute;
@@ -276,11 +282,10 @@ export class Chispas {
     }
     g.setDrawRange(0, j);
     this.puntos.visible = j > 0;
-    if (j) {
-      pos.needsUpdate = true;
-      col.needsUpdate = true;
-      tam.needsUpdate = true;
-    }
+    subirRango(pos, this.rangos[0], j * 3);
+    subirRango(col, this.rangos[1], j * 3);
+    subirRango(tam, this.rangos[2], j);
+    this.subidas = j;
   }
 }
 
@@ -316,6 +321,43 @@ export class EfectosDrones {
     this.manchas.terminar();
     this.halos.terminar();
     this.chispas.subir();
+  }
+
+  // Orden por distancia de todos los drones vivos en cuadro (los tres tipos juntos), una vez por
+  // fotograma: los más cercanos se animan en cada fotograma (ver `plan.ts`).
+  private tPuestos: number | null = null;
+  private readonly puestos = new Map<number, number>();
+  private readonly ids: number[] = [];
+  private readonly ds: number[] = [];
+  private readonly orden: number[] = [];
+  private readonly porDistancia = (a: number, b: number) => this.ds[a] - this.ds[b];
+  private readonly frustum = new THREE.Frustum();
+  private readonly mPuestos = new THREE.Matrix4();
+  private readonly esfera = new THREE.Sphere(new THREE.Vector3(), 1.3);
+
+  /**
+   * Puesto del dron `id` entre todos los drones vivos en cuadro ordenados por distancia a la cámara
+   * (0 = el más cercano; 1e9 si no está en cuadro). Se calcula con la primera llamada de cada fotograma.
+   */
+  puesto(id: number, cam: THREE.Camera, drones: readonly Dron[], tiempo: number): number {
+    if (this.tPuestos !== tiempo) {
+      this.tPuestos = tiempo;
+      const ids = this.ids, ds = this.ds, orden = this.orden;
+      ids.length = ds.length = orden.length = 0;
+      this.frustum.setFromProjectionMatrix(this.mPuestos.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+      for (const d of drones) {
+        if (!d.vivo) continue;
+        this.esfera.center.set(d.pos[0], d.pos[1] + 0.6, d.pos[2]);
+        if (!this.frustum.intersectsSphere(this.esfera)) continue;
+        orden.push(ids.length);
+        ids.push(d.id);
+        ds.push(this.esfera.center.distanceToSquared(cam.position));
+      }
+      orden.sort(this.porDistancia);
+      this.puestos.clear();
+      for (let k = 0; k < orden.length; k++) this.puestos.set(ids[orden[k]], k);
+    }
+    return this.puestos.get(id) ?? 1e9;
   }
 
   /** Llamadas de dibujo de los efectos en este fotograma. */

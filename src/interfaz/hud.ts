@@ -140,7 +140,7 @@ export class Hud {
   actualizar(juego: Juego, eventos: readonly EventoJuego[], tiempo: number, escalaMira: number, moviendose: boolean): void {
     const p = juego.partida;
     const visible = !!p && (juego.fase === 'jugando' || juego.fase === 'pausa') && !this.ocultar;
-    this.raiz.hidden = !visible;
+    if (this.raiz.hidden === visible) this.raiz.hidden = !visible;
     if (!p) return;
     for (const e of eventos) this.evento(e, tiempo);
     if (!visible) return;
@@ -150,24 +150,24 @@ export class Hud {
 
     // Mira: el hueco es la dispersión actual proyectada en pantalla.
     const hueco = Math.max(4, Math.tan(arma.dispersionActual(moviendose)) * escalaMira) + 3;
-    const [t, b, l, r] = this.trazos;
-    this.estilo(t, 'top', `${-hueco - 8}px`);
-    this.estilo(b, 'top', `${hueco}px`);
-    this.estilo(l, 'left', `${-hueco - 8}px`);
-    this.estilo(r, 'left', `${hueco}px`);
+    const tr = this.trazos;
+    this.estiloNum(tr[0], 'top', -hueco - 8, 'px', 1);
+    this.estiloNum(tr[1], 'top', hueco, 'px', 1);
+    this.estiloNum(tr[2], 'left', -hueco - 8, 'px', 1);
+    this.estiloNum(tr[3], 'left', hueco, 'px', 1);
     this.mira.classList.toggle('fijado', !!p.punteria.objetivo);
 
     const kImp = (tiempo - this.tImpacto) / T_IMPACTO;
-    this.estilo(this.impacto, 'opacity', kImp >= 0 && kImp < 1 ? String(1 - kImp * kImp) : '0');
+    this.estiloNum(this.impacto, 'opacity', kImp >= 0 && kImp < 1 ? 1 - kImp * kImp : 0, '', 3);
     this.impacto.classList.toggle('baja', this.bajaImpacto);
     // En el núcleo de la espalda: marcador ámbar más grande y el daño en un número pequeño.
     this.impacto.classList.toggle('debil', !this.bajaImpacto && this.tDebil >= this.tImpacto - 1e-9);
     const kD = (tiempo - this.tDebil) / T_DANO_DEBIL;
     if (kD >= 0 && kD < 1) {
       this.texto(this.danoDebil, `−${Math.round(this.sumaDebil)}`);
-      this.estilo(this.danoDebil, 'opacity', String(Math.min(1, (1 - kD) * 2.5)));
+      this.estiloNum(this.danoDebil, 'opacity', Math.min(1, (1 - kD) * 2.5), '', 3);
       this.estilo(this.danoDebil, 'transform', `translateY(${(-12 * kD).toFixed(1)}px)`);
-    } else this.estilo(this.danoDebil, 'opacity', '0');
+    } else this.estiloNum(this.danoDebil, 'opacity', 0, '', 3);
 
     const f = this.flechaActual;
     if (f) {
@@ -176,25 +176,26 @@ export class Hud {
     } else this.estilo(this.flechaEl, 'display', 'none');
 
     // Daño: arcos hacia el origen de cada golpe y un velo rojo en los bordes.
-    this.danos.forEach((el, i) => {
+    for (let i = 0; i < this.danos.length; i++) {
+      const el = this.danos[i];
       const d = this.tDanos[i];
       const k = d ? (tiempo - d.t) / T_DANO : 1;
       if (k >= 0 && k < 1) {
-        this.estilo(el, 'opacity', String(1 - k));
-        this.estilo(el, 'transform', `rotate(${d.angulo}rad)`);
-      } else this.estilo(el, 'opacity', '0');
-    });
+        this.estiloNum(el, 'opacity', 1 - k, '', 3);
+        this.estiloNum(el, 'transform', d.angulo, 'rad', 4, 'rotate(', ')');
+      } else this.estiloNum(el, 'opacity', 0, '', 3);
+    }
     const kS = (tiempo - this.tSangre) / 0.5;
     const baja = est.vida / est.vidaMax;
     const velo = Math.max(kS >= 0 && kS < 1 ? 0.8 * (1 - kS) : 0, baja < 0.3 ? 0.35 * (1 - baja / 0.3) : 0);
-    this.estilo(this.sangre, 'opacity', velo.toFixed(2));
+    this.estiloNum(this.sangre, 'opacity', velo, '', 2);
 
-    this.texto(this.vidaNum, `${Math.ceil(est.vida)}`);
-    this.estilo(this.vidaBarra, 'width', `${(100 * baja).toFixed(1)}%`);
+    this.textoNum(this.vidaNum, Math.ceil(est.vida));
+    this.estiloNum(this.vidaBarra, 'width', 100 * baja, '%', 1);
     this.vida.classList.toggle('baja', baja < 0.3);
 
     this.texto(this.arma, arma.datos.nombre);
-    this.texto(this.cargador, String(est.cargador));
+    this.textoNum(this.cargador, est.cargador);
     this.texto(this.reserva, est.reserva === Infinity ? '/ ∞' : `/ ${est.reserva}`);
     this.municion.classList.toggle('vacio', est.cargador === 0);
 
@@ -206,7 +207,7 @@ export class Hud {
     this.texto(this.recargaTexto, aviso);
     this.recarga.classList.toggle('alerta', alerta);
     this.estilo(this.recargaProg, 'display', est.recargando ? 'block' : 'none');
-    if (est.recargando) this.estilo(this.recargaBarra, 'width', `${(100 * arma.progresoRecarga).toFixed(0)}%`);
+    if (est.recargando) this.estiloNum(this.recargaBarra, 'width', 100 * arma.progresoRecarga, '%', 0);
 
     if (est.fase === 'oleada') {
       this.texto(this.oleadaTitulo, `OLEADA ${est.oleada} / ${est.totalOleadas}`);
@@ -225,10 +226,10 @@ export class Hud {
     this.texto(this.puntos, `${est.puntuacion} PTS${est.multiplicador > 1 ? ` ×${est.multiplicador}` : ''}`);
 
     const kR = (tiempo - this.tRecogida) / T_RECOGIDA;
-    this.estilo(this.recogida, 'opacity', kR >= 0 && kR < 1 ? String(Math.min(1, (1 - kR) * 3)) : '0');
+    this.estiloNum(this.recogida, 'opacity', kR >= 0 && kR < 1 ? Math.min(1, (1 - kR) * 3) : 0, '', 3);
 
     const kA = (tiempo - this.tAviso) / T_AVISO;
-    this.estilo(this.aviso, 'opacity', kA >= 0 && kA < 1 ? String(Math.min(1, (1 - kA) * 4)) : '0');
+    this.estiloNum(this.aviso, 'opacity', kA >= 0 && kA < 1 ? Math.min(1, (1 - kA) * 4) : 0, '', 3);
   }
 
   private evento(e: EventoJuego, tiempo: number): void {
@@ -312,6 +313,29 @@ export class Hud {
     this.aviso.classList.toggle('alerta', alerta);
     this.cache.delete(this.aviso);
   }
+
+  /** Número como texto: compara el número (sin componer la cadena) y solo toca el DOM si cambia. */
+  private textoNum(el: HTMLElement, n: number): void {
+    if (this.nums.get(el) === n) return;
+    this.nums.set(el, n);
+    this.texto(el, String(n));
+  }
+  private readonly nums = new Map<HTMLElement, number>();
+
+  /**
+   * Estilo numérico redondeado a `dec` decimales: compara el número antes de componer la cadena
+   * (`antes` + número + `unidad` + `despues`), así que si no cambia ni reserva memoria ni toca el DOM.
+   */
+  private estiloNum(el: HTMLElement, prop: string, v: number, unidad: string, dec: number, antes = '', despues = ''): void {
+    const f = 10 ** dec;
+    const r = Math.round(v * f) / f;
+    let prev = this.numsEstilo.get(el);
+    if (!prev) this.numsEstilo.set(el, (prev = {}));
+    if (prev[prop] === r) return;
+    prev[prop] = r;
+    this.estilo(el, prop, `${antes}${r}${unidad}${despues}`);
+  }
+  private readonly numsEstilo = new Map<HTMLElement, Record<string, number>>();
 
   /** Solo toca el DOM si el valor cambia. */
   private texto(el: HTMLElement, v: string): void {

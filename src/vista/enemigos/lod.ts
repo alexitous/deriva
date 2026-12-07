@@ -139,10 +139,27 @@ export interface LodReptador {
   partes: ParteSimplificada[];
 }
 
-/** LOD de todas las partes (en el orden dado) fundido en una geometría. */
+/** Cede el hilo (un `setTimeout` 0): deja dibujar y atender la entrada entre dos trozos de trabajo. */
+export function ceder(): Promise<void> {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+/** Milisegundos de trabajo seguido como mucho antes de ceder el hilo al generar el LOD. */
+const TROZO_MS = 8;
+
+/**
+ * LOD de todas las partes (en el orden dado) fundido en una geometría. Se genera por trozos: cada
+ * parte se simplifica de una vez, pero entre partes se cede el hilo si se pasa de `TROZO_MS` (H5.2:
+ * en el móvil simplificar las 23 partes de golpe bloqueaba el hilo varios cientos de ms).
+ */
 export async function crearLod(partes: THREE.BufferGeometry[], op: OpcionesLod = LOD_POR_DEFECTO): Promise<LodReptador> {
   await prepararSimplificador();
-  const simples = partes.map((g) => simplificar(g, op));
+  const simples: ParteSimplificada[] = [];
+  let t0 = performance.now();
+  for (const g of partes) {
+    if (performance.now() - t0 > TROZO_MS) { await ceder(); t0 = performance.now(); }
+    simples.push(simplificar(g, op));
+  }
   return {
     geometria: fundir(simples.map((s) => s.geometria)),
     antes: partes.reduce((a, g) => a + triangulos(g), 0),

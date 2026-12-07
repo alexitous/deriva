@@ -5,7 +5,9 @@
 //   superficie blanca, lo mismo que suma el material del nivel).
 // - Directa: cada luminaria del JSON como emisor de área (radiancia del difusor × área), con un rayo
 //   de sombra. La averiada va en su propio cubo para multiplicarla por su parpadeo en cada fotograma.
-// Los resultados se guardan por celda de 25 cm: en régimen no cuesta nada.
+// Los resultados se guardan por celda de 25 cm: en régimen no cuesta nada. Al entrar en una celda nueva
+// los rayos se reparten entre varios fotogramas (`muestraEscalonada`, H5.2): mientras tanto vale la
+// muestra anterior.
 // `tinte` (luz local / luz en la sonda) lo siguen usando los drones (`enemigos/entorno.ts`).
 import * as THREE from 'three';
 import type { LuzNivel } from '../../nivel/tipos';
@@ -14,6 +16,8 @@ import { radianciaLuz } from '../luces';
 import { impactoVacio, type Impacto, type RejillaRayos } from './rayos';
 
 const CELDA = 0.25;
+/** Clave numérica de una celda (sin cadenas: no reserva memoria en cada fotograma). */
+const claveCelda = (cx: number, cy: number, cz: number) => ((cx + 2048) * 4096 + (cy + 2048)) * 4096 + (cz + 2048);
 const ALCANCE = 14;
 /** Albedo cuando la superficie no tiene textura legible. */
 const ALBEDO_DEFECTO: RGB = [0.35, 0.35, 0.35];
@@ -71,8 +75,18 @@ export function albedoTextura(img: CanvasImageSource & { width: number; height: 
 }
 
 export class LuzLocal {
-  private readonly cache = new Map<string, MuestraLuz>();
-  private readonly visibles = new Map<string, boolean>();
+  private readonly cache = new Map<number, MuestraLuz>();
+  private readonly visibles = new Map<number, boolean>();
+  private readonly ids = new Map<string, number>();
+  /** Muestra a medias (celda nueva repartida en varios fotogramas) y la última completa. */
+  private trabajo: { clave: number; centro: THREE.Vector3; paso: number; res: MuestraLuz } | null = null;
+  private ultima: MuestraLuz | null = null;
+  private readonly dTmp = new THREE.Vector3();
+  private readonly dirTmp = [0, 0, 0];
+  private readonly eTmp = [0, 0, 0];
+  private readonly qTmp = [0, 0, 0];
+  private readonly lmTmp: RGB = [0, 0, 0];
+  private readonly albTmp: RGB = [0, 0, 0];
   private readonly px: Uint8ClampedArray;
   private readonly w: number;
   private readonly h: number;
@@ -138,7 +152,9 @@ export class LuzLocal {
   /** Si desde la celda de `p` se ve el punto `q` (guardado por celda y por `id`). */
   visibleDesde(p: THREE.Vector3, q: readonly number[], id: string): boolean {
     const cx = Math.round(p.x / CELDA), cy = Math.round(p.y / CELDA), cz = Math.round(p.z / CELDA);
-    const clave = `${id}:${cx},${cy},${cz}`;
+    let n = this.ids.get(id);
+    if (n === undefined) this.ids.set(id, (n = this.ids.size));
+    const clave = claveCelda(cx, cy, cz) * 16 + (n % 16);
     const previa = this.visibles.get(clave);
     if (previa !== undefined) return previa;
     const o = new THREE.Vector3(cx * CELDA, cy * CELDA, cz * CELDA);
@@ -152,37 +168,69 @@ export class LuzLocal {
 
   /** Mide la luz en `p` (coordenadas de juego). Resultado guardado por celda. */
   muestra(p: THREE.Vector3): MuestraLuz {
+    return this.muestraEscalonada(p, Infinity);
+  }
+
+  /**
+   * Como `muestra`, pero en una celda nueva lanza como mucho `rayos` rayos en esta llamada: si no le
+   * da para acabar, devuelve la última muestra completa y sigue en las siguientes llamadas.
+   */
+  muestraEscalonada(p: THREE.Vector3, rayos: number): MuestraLuz {
     const cx = Math.round(p.x / CELDA), cy = Math.round(p.y / CELDA), cz = Math.round(p.z / CELDA);
-    const clave = `${cx},${cy},${cz}`;
+    const clave = claveCelda(cx, cy, cz);
     const previa = this.cache.get(clave);
-    if (previa) return previa;
+    if (previa) return (this.ultima = previa);
+    let tr = this.trabajo;
+    if (!tr || tr.clave !== clave) {
+      tr = this.trabajo = {
+        clave, centro: new THREE.Vector3(cx * CELDA, cy * CELDA, cz * CELDA), paso: 0,
+        res: { indirecta: cuboVacio(), directa: cuboVacio(), averiada: cuboVacio() },
+      };
+    }
+    // la primera vez no hay muestra anterior que dar: se mide entera
+    const limite = this.ultima ? rayos : Infinity;
+    if (!this.avanzar(tr, limite)) return this.ultima!;
+    this.trabajo = null;
+    if (this.cache.size > 4000) this.cache.clear();
+    this.cache.set(clave, tr.res);
+    return (this.ultima = tr.res);
+  }
+
+  /** Lanza hasta `limite` rayos más de la muestra a medias. Devuelve true si la ha terminado. */
+  private avanzar(tr: { centro: THREE.Vector3; paso: number; res: MuestraLuz }, limite: number): boolean {
     const t0 = performance.now();
-    const centro = new THREE.Vector3(cx * CELDA, cy * CELDA, cz * CELDA);
-    const d = new THREE.Vector3();
-    const lm: RGB = [0, 0, 0], alb: RGB = [0, 0, 0];
-    DIRECCIONES.forEach((dir, i) => {
-      const hit = this.rayo(centro, d.set(dir[0], dir[1], dir[2]), ALCANCE);
-      const r = this.rad[i];
-      if (hit) {
-        this.leer(hit.u, hit.v, lm);
-        this.albedoEn(hit, alb);
-        r[0] = lm[0] * alb[0]; r[1] = lm[1] * alb[1]; r[2] = lm[2] * alb[2];
-      } else r[0] = r[1] = r[2] = 0;
-    });
-    const res: MuestraLuz = { indirecta: cuboDeMuestras(DIRECCIONES, this.rad), directa: cuboVacio(), averiada: cuboVacio() };
-    const dir = [0, 0, 0], e = [0, 0, 0], q = [0, 0, 0];
-    for (const em of this.emis) {
+    const centro = tr.centro, d = this.dTmp;
+    const lm = this.lmTmp, alb = this.albTmp;
+    const nDir = DIRECCIONES.length, total = nDir + this.emis.length;
+    let hechos = 0;
+    while (tr.paso < total && hechos < limite) {
+      const i = tr.paso++;
+      hechos++;
+      if (i < nDir) {
+        // indirecta: lo que se ve en cada dirección
+        const dir = DIRECCIONES[i];
+        const hit = this.rayo(centro, d.set(dir[0], dir[1], dir[2]), ALCANCE);
+        const r = this.rad[i];
+        if (hit) {
+          this.leer(hit.u, hit.v, lm);
+          this.albedoEn(hit, alb);
+          r[0] = lm[0] * alb[0]; r[1] = lm[1] * alb[1]; r[2] = lm[2] * alb[2];
+        } else r[0] = r[1] = r[2] = 0;
+        if (i === nDir - 1) tr.res.indirecta = cuboDeMuestras(DIRECCIONES, this.rad);
+        continue;
+      }
+      // directa: cada luminaria con su rayo de sombra
+      const em = this.emis[i - nDir];
+      const dir = this.dirTmp, e = this.eTmp, q = this.qTmp;
       // se apunta al centro del difusor, un poco por delante de él (su marco no debe dar sombra)
       q[0] = em.pos[0] + em.normal[0] * 0.06; q[1] = em.pos[1] + em.normal[1] * 0.06; q[2] = em.pos[2] + em.normal[2] * 0.06;
       if (!luzArea([centro.x, centro.y, centro.z], em.pos, em.normal, em.radiancia, em.area, dir, e)) continue;
       const dist = Math.hypot(q[0] - centro.x, q[1] - centro.y, q[2] - centro.z);
       if (this.rayo(centro, d.set(dir[0], dir[1], dir[2]), Math.max(0, dist - 0.02))) continue;
-      sumarDireccional(em.averiada ? res.averiada : res.directa, dir, e);
+      sumarDireccional(em.averiada ? tr.res.averiada : tr.res.directa, dir, e);
     }
-    if (this.cache.size > 4000) this.cache.clear();
-    this.cache.set(clave, res);
     this.ms += performance.now() - t0;
-    return res;
+    return tr.paso >= total;
   }
 }
 

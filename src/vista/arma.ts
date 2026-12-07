@@ -109,6 +109,11 @@ export interface EstadoArmaVista {
   pose: { x: number; y: number; z: number; rx: number; ry: number; rz: number };
   triangulos: number;
   bytes: number;
+  /**
+   * Carga (H5.2): paso en curso (`listo` al acabar), intentos, si se usó el camino de reserva y
+   * milisegundos de cada paso (`json`, `descarga`, `montar`, `precompilar`, `luz`).
+   */
+  carga: { fase: string; intentos: number; reserva: boolean; pasos: Record<string, number> };
 }
 
 /** Alejamiento extra respecto a la cámara de referencia (m): en el móvil el arma no debe tapar tanto. */
@@ -156,6 +161,12 @@ const COLOR_LINTERNA: RGB = [1, 0xf0 / 255, 0xdc / 255].map((c) => c ** 2.2) as 
 /** Baliza (copia de `luces.ts`): foco de 5 cd, alcance 5,5 m, 0,7 rad y penumbra 0,8, girando. */
 const BALIZA = { intensidad: 5, alcance: 5.5, angulo: 0.7, penumbra: 0.8, adelanto: 0.12 };
 const DURACION_LUZ = 0.06;
+/** Trabajo seguido como mucho al preparar la luz del sitio en la carga, ms (luego cede el hilo). */
+const TROZO_MS = 8;
+/** Tiempo máximo de un intento de carga del arma; si se pasa, se reintenta por el camino de reserva. */
+const LIMITE_CARGA_MS = 25000;
+/** Rayos de la luz del sitio por fotograma al entrar en una celda nueva (el resto, en los siguientes). */
+const RAYOS_POR_CUADRO = 8;
 const COLOR_FOGONAZO = new THREE.Color(0.2, 0.45, 1.0);
 /** Por debajo de este escalón la calidad es baja: sin luz de fogonazo ni reflejos por sonda. */
 const NIVEL_BAJO = 'bajo';
@@ -256,20 +267,85 @@ export class VistaArma {
     this.compartida = luzCompartida(vista);
   }
 
-  /** Descarga el modelo y sus texturas (`base` = carpeta `armas/`). No lanza: anota el error. */
+  /** Carga: paso en curso, intentos, camino de reserva y milisegundos de cada paso. */
+  readonly carga = { fase: 'sin empezar', intentos: 0, reserva: false, pasos: {} as Record<string, number> };
+  /** La luz del sitio se prepara después de mostrar el arma (en tiempo muerto, no en un fotograma). */
+  private luzAplazada = false;
+
+  /**
+   * Descarga el modelo y sus texturas (`base` = carpeta `armas/`). No lanza: anota el error.
+   * Si un intento falla o no termina en `LIMITE_CARGA_MS`, se repite por el camino de reserva
+   * (imágenes decodificadas con `<img>`, GLB descargado entero). El arma se ve en cuanto está montada;
+   * la luz del sitio (rayos contra el nivel y lightmap) se prepara justo después, fuera del fotograma.
+   */
   async cargar(base: string): Promise<void> {
+    const c = this.carga;
+    const pasos = c.pasos;
+    const ceder = () => new Promise<void>((r) => setTimeout(r, 0));
+    // Primer intento por el camino normal; si falla o no ha acabado en `LIMITE_CARGA_MS`, se lanza el
+    // de reserva sin abandonar el primero: vale el que termine antes.
+    const intento = (reserva: boolean) => {
+      c.intentos++;
+      return cargarFusil(base, this.vista.gl, {
+        reserva,
+        fase: (nombre, ms) => { c.fase = nombre; if (ms > 0) pasos[reserva ? `${nombre} (reserva)` : nombre] = ms; },
+      });
+    };
+    let f: Awaited<ReturnType<typeof cargarFusil>> | null = null;
+    const errores: string[] = [];
+    const texto = (e: unknown) => (e instanceof Error ? e.message : String(e));
+    const primero = intento(false);
+    let reloj: ReturnType<typeof setTimeout> | undefined;
     try {
-      const f = await cargarFusil(base, this.vista.gl);
+      f = await Promise.race([primero, new Promise<never>((_, mal) => {
+        reloj = setTimeout(() => mal(new Error(`tiempo agotado (${LIMITE_CARGA_MS / 1000} s) en «${c.fase}»`)), LIMITE_CARGA_MS);
+      })]);
+    } catch (e) {
+      errores.push(texto(e));
+      console.warn('Arma: el primer intento de carga no ha terminado; se prueba el camino de reserva', e);
+      c.reserva = true;
+      const segundo = intento(true);
+      // el primero puede acabar aún: vale cualquiera que lo consiga
+      f = await new Promise<typeof f>((ok) => {
+        let pendientes = 2;
+        const mal = (err: unknown) => { errores.push(texto(err)); if (--pendientes === 0) ok(null); };
+        primero.then(ok, mal);
+        segundo.then(ok, mal);
+      });
+    } finally {
+      clearTimeout(reloj);
+    }
+    if (!f) {
+      c.fase = 'error';
+      this.error = [...new Set(errores)].join(' · ');
+      console.error('No se pudo cargar el arma:', this.error);
+      return;
+    }
+    try {
+      this.luzAplazada = true;
+      let t0 = performance.now();
+      c.fase = 'montar';
       this.montar(f.datos, f.escena, f.texturas);
+      pasos.montar = performance.now() - t0;
       this.bytes = f.bytes;
-      this.prepararLuz();
       this.vista.superponer({ escena: this.escena, camara: this.camara });
       this.aplicarCalidad(true);
+      t0 = performance.now();
+      c.fase = 'precompilar';
       this.vista.precompilar();
+      pasos.precompilar = performance.now() - t0;
+      this.error = null;
+      // la luz del sitio, por pasos y cediendo el hilo entre ellos
+      c.fase = 'luz';
+      await ceder();
+      await this.prepararLuz(ceder);
     } catch (e) {
-      this.error = e instanceof Error ? e.message : String(e);
-      console.error('No se pudo cargar el arma:', e);
+      this.error = texto(e);
+      console.error('No se pudo montar el arma:', e);
     }
+    this.luzAplazada = false;
+    if (this.datos) this.aplicarCalidad(true);
+    c.fase = this.datos ? 'listo' : 'error';
   }
 
   get cargado(): boolean {
@@ -336,10 +412,19 @@ export class VistaArma {
     return this.vista.nivelCargado?.sondas[i]?.mapa ?? null;
   }
 
-  private prepararLuz(): void {
+  /**
+   * Luz del sitio: triángulos del nivel para los rayos, albedo de cada material, lightmap legible y
+   * calibración con las sondas. Con `pausa`, cede el hilo entre paso y paso (en la carga: ninguno
+   * bloquea el hilo tanto como todos juntos) y apunta lo que tarda cada uno en `carga.pasos`; sin ella
+   * (el nivel ha cambiado), se hace de una vez.
+   */
+  private async prepararLuz(pausa?: () => Promise<void>): Promise<void> {
     const n = this.vista.nivelCargado;
     if (!n || n === this.nivelPreparado) return;
     this.nivelPreparado = n;
+    const pasos = this.carga.pasos;
+    let t0 = performance.now();
+    const fin = (nombre: string) => { pasos[nombre] = performance.now() - t0; };
     n.grupo.updateMatrixWorld(true);
     // Sin las luminarias (su luz va aparte, analítica) ni las pantallas.
     const mallas = n.mallas.filter((m) => {
@@ -353,41 +438,73 @@ export class VistaArma {
       for (let i = 0; i < at.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = at.getComponent(i, c);
       return out;
     };
-    this.rejilla = new RejillaRayos(mallas.map((m) => {
+    // (con `pausa`, cede el hilo cada TROZO_MS de trabajo seguido; el tiempo apuntado no cuenta las esperas)
+    let trozo = performance.now(), activo = 0;
+    const cortar = async () => {
+      if (!pausa || performance.now() - trozo < TROZO_MS) return;
+      activo += performance.now() - t0;
+      await pausa();
+      t0 = trozo = performance.now();
+    };
+    const geos: ConstructorParameters<typeof RejillaRayos>[0][number][] = [];
+    for (const m of mallas) {
+      await cortar();
       const g = m.geometry;
-      return {
+      geos.push({
         posiciones: plano(g.getAttribute('position'), 3)!,
         indices: g.index?.array ?? null,
         matriz: m.matrixWorld.elements,
         uv1: plano(g.getAttribute('uv1'), 2),
         color: plano(g.getAttribute('color'), 3),
         tamColor: 3,
-      };
-    }));
+      });
+    }
+    pasos['luz.geometria'] = activo + performance.now() - t0;
+    if (pausa) await pausa();
+    t0 = performance.now();
+    this.rejilla = new RejillaRayos(geos);
+    fin('luz.rejilla');
+    if (pausa) await pausa();
+    t0 = performance.now();
     // albedo medio de cada material (media de su textura de color × su color), para la luz que rebota
     const porMaterial = new Map<THREE.Material, RGB | null>();
-    const albedos = mallas.map((m) => {
+    const albedos: (RGB | null)[] = [];
+    trozo = performance.now(); activo = 0;
+    for (const m of mallas) {
       const mat = m.material as THREE.MeshStandardMaterial;
       if (!porMaterial.has(mat)) {
+        await cortar();
         const img = mat.map?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
         const a = img && img.width ? albedoTextura(img) : null;
         porMaterial.set(mat, a && [a[0] * mat.color.r, a[1] * mat.color.g, a[2] * mat.color.b]);
       }
-      return porMaterial.get(mat) ?? null;
-    });
+      albedos.push(porMaterial.get(mat) ?? null);
+    }
+    pasos['luz.albedos'] = activo + performance.now() - t0;
     const lm = [...n.materiales.values()].find((m) => m.lightMap?.image)?.lightMap?.image as
       (CanvasImageSource & { width: number; height: number }) | undefined;
     if (!lm) return;
+    if (pausa) await pausa();
     try {
-      this.luz = new LuzLocal(this.rejilla, albedos, lm, this.nivel.lightmap?.k ?? 1, this.nivel.luces);
+      t0 = performance.now();
+      const luz = new LuzLocal(this.rejilla, albedos, lm, this.nivel.lightmap?.k ?? 1, this.nivel.luces);
+      fin('luz.lightmap');
       // Comprobación: cubo estimado frente al medido en el panorama de cada sonda (en su punto de captura).
-      this.calibracion = n.sondas.map((s) => {
-        const m = this.luz!.muestra(new THREE.Vector3(...s.pos));
+      const calibracion: number[] = [];
+      let ms = 0;
+      for (const s of n.sondas) {
+        if (pausa) await pausa();
+        t0 = performance.now();
+        const m = luz.muestra(new THREE.Vector3(...s.pos));
         const l = [m.indirecta, m.directa, m.averiada].map(luminanciasCubo);
         const a = [0, 1, 2, 3, 4, 5].reduce((x, i) => x + l[0][i] + l[1][i] + l[2][i], 0);
         const b = s.cubo.reduce((x, y) => x + y, 0);
-        return b > 0 ? a / b : 0;
-      });
+        calibracion.push(b > 0 ? a / b : 0);
+        ms += performance.now() - t0;
+      }
+      pasos['luz.calibracion'] = ms;
+      this.calibracion = calibracion;
+      this.luz = luz;
     } catch (e) {
       console.warn('Arma: sin muestreo del lightmap', e);
       this.luz = null;
@@ -494,8 +611,8 @@ export class VistaArma {
       if (a && a.estado !== 'cambiando') this.cambio = null;
       else this.cambio.t0 = tiempo;
     }
-    if (this.vista.nivelCargado !== this.nivelPreparado) {
-      this.prepararLuz();
+    if (!this.luzAplazada && this.vista.nivelCargado !== this.nivelPreparado) {
+      void this.prepararLuz();
       this.aplicarCalidad(true);
     }
     this.aplicarCalidad(false);
@@ -571,7 +688,8 @@ export class VistaArma {
         this.vy = suavizar(this.vy, dy / dt, dt, 25);
       } else this.vy = 0; // teletransporte
     }
-    this.posPrev = [p[0], p[1], p[2]];
+    if (!this.posPrev) this.posPrev = [0, 0, 0];
+    this.posPrev[0] = p[0]; this.posPrev[1] = p[1]; this.posPrev[2] = p[2];
     // Aterrizaje: el arma cae con el golpe y rebota.
     if (j.enSuelo && !this.enSueloPrev && this.vyAire < -1.5) {
       this.vert.golpe(-limitar(-this.vyAire * 0.005, 0, 0.04));
@@ -595,7 +713,7 @@ export class VistaArma {
     this.pitchPrev = j.pitch;
     this.lagY.paso(dt);
     this.lagX.paso(dt);
-    for (const m of [this.kickZ, this.kickY, this.kickRX, this.kickRY, this.kickRZ, this.sacudida, this.palancaDisparo]) m.paso(dt);
+    for (const m of this.muellesRetroceso) m.paso(dt);
 
     // Pared delante: el arma se recoge en vez de meterse en ella.
     let objetivo = 0;
@@ -614,9 +732,13 @@ export class VistaArma {
   }
   private vyAire = 0;
   private distPared = Infinity;
+  private readonly muellesRetroceso = [this.kickZ, this.kickY, this.kickRX, this.kickRY, this.kickRZ, this.sacudida, this.palancaDisparo];
+  /** Pose del fotograma (se reutiliza). */
+  private readonly P = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
 
   private componer(dt: number): void {
-    const P = { x: 0, y: 0, z: 0, rx: 0, ry: 0, rz: 0 };
+    const P = this.P;
+    P.x = P.y = P.z = P.rx = P.ry = P.rz = 0;
     const t = this.tiempo;
     // Balanceo ligado a la zancada (la cámara ya se balancea; el arma añade su propio vaivén).
     const s = Math.sin(this.fase), ia = this.intensidad * (1 + 0.4 * this.carrera);
@@ -673,7 +795,9 @@ export class VistaArma {
     const apretado = t - this.tDisparo < 0.07 && this.tDisparo >= 0 ? 1 : 0;
     this.gatillo = apretado ? 1 : suavizar(this.gatillo, 0, dt, 18);
     if (this.gatilloNodo) this.gatilloNodo.quaternion.setFromAxisAngle(this.ejeGatillo, THREE.MathUtils.degToRad(d.gatillo.giro_grados) * this.gatillo);
-    this.ultimo = { ...P, cargador, cargadorVisible: visible, palanca };
+    const u = this.ultimo;
+    u.x = P.x; u.y = P.y; u.z = P.z; u.rx = P.rx; u.ry = P.ry; u.rz = P.rz;
+    u.cargador = cargador; u.cargadorVisible = visible; u.palanca = palanca;
   }
 
   private luces(cam: THREE.PerspectiveCamera): void {
@@ -700,13 +824,19 @@ export class VistaArma {
     // Reflejos: las dos sondas de más peso, con el mismo reparto que el nivel (distancia al punto de
     // captura, muy penalizada fuera de su estancia, fundidas en `uAnchoMezcla` metros).
     const ancho = n?.uniformes.uAnchoMezcla.value ?? 2;
-    const pesos = sondas.map((s) => {
-      const c = s.paralaje;
-      const q = [0, 1, 2].map((k) => Math.max(c.min[k] - p.getComponent(k), 0, p.getComponent(k) - c.max[k]));
-      return p.distanceTo(this.tmpV.set(...s.pos)) + 8 * Math.hypot(q[0], q[1], q[2]);
-    });
-    const orden = pesos.map((_, i) => i).sort((a, b) => pesos[a] - pesos[b]);
-    const a = orden[0] ?? -1, b = orden[1] ?? -1;
+    // (las dos de menos peso, sin reservar memoria)
+    const pesos = this.pesos;
+    pesos.length = sondas.length;
+    let a = -1, b = -1;
+    for (let i = 0; i < sondas.length; i++) {
+      const sd = sondas[i], c = sd.paralaje;
+      const qx = Math.max(c.min[0] - p.x, 0, p.x - c.max[0]);
+      const qy = Math.max(c.min[1] - p.y, 0, p.y - c.max[1]);
+      const qz = Math.max(c.min[2] - p.z, 0, p.z - c.max[2]);
+      const w = p.distanceTo(this.tmpV.set(sd.pos[0], sd.pos[1], sd.pos[2])) + 8 * Math.hypot(qx, qy, qz);
+      pesos[i] = w;
+      if (a < 0 || w < pesos[a]) { b = a; a = i; } else if (b < 0 || w < pesos[b]) b = i;
+    }
     if (a !== this.sonda) {
       this.sonda = a;
       if (!this.bajo && a >= 0) for (const m of this.materiales) m.envMap = this.mapaSonda(a);
@@ -716,13 +846,13 @@ export class VistaArma {
       const wA = 1, wB = b >= 0 ? Math.max(0, 1 - (pesos[b] - pesos[a]) / ancho) : 0;
       wb = wB / (wA + wB);
       const sa = sondas[a], sb = sondas[b] ?? sa;
-      u.uSondaPos.value[0].set(...sa.pos); u.uSondaPos.value[1].set(...sb.pos);
-      u.uCajaMin.value[0].set(...sa.paralaje.min); u.uCajaMin.value[1].set(...sb.paralaje.min);
-      u.uCajaMax.value[0].set(...sa.paralaje.max); u.uCajaMax.value[1].set(...sb.paralaje.max);
+      u.uSondaPos.value[0].fromArray(sa.pos); u.uSondaPos.value[1].fromArray(sb.pos);
+      u.uCajaMin.value[0].fromArray(sa.paralaje.min); u.uCajaMin.value[1].fromArray(sb.paralaje.min);
+      u.uCajaMax.value[0].fromArray(sa.paralaje.max); u.uCajaMax.value[1].fromArray(sb.paralaje.max);
       u.uEnvB.value = wb > 0 ? sb.mapa : null;
-      const ca = sa.cubo, cb = sb.cubo, mx = (i: number) => ca[i] + (cb[i] - ca[i]) * wb;
-      u.uIrrSondaPos.value.set(mx(0), mx(2), mx(4));
-      u.uIrrSondaNeg.value.set(mx(1), mx(3), mx(5));
+      const ca = sa.cubo, cb = sb.cubo;
+      u.uIrrSondaPos.value.set(ca[0] + (cb[0] - ca[0]) * wb, ca[2] + (cb[2] - ca[2]) * wb, ca[4] + (cb[4] - ca[4]) * wb);
+      u.uIrrSondaNeg.value.set(ca[1] + (cb[1] - ca[1]) * wb, ca[3] + (cb[3] - ca[3]) * wb, ca[5] + (cb[5] - ca[5]) * wb);
     }
     this.pesoSonda = wb;
     u.uPesoB.value = this.bajo ? 0 : wb;
@@ -733,11 +863,15 @@ export class VistaArma {
     obj.fill(0);
     let averiada: Cubo | null = null;
     if (this.luz) {
-      const m = this.luz.muestra(p);
+      // en una celda nueva, los rayos se reparten entre varios fotogramas; tras un salto (teletransporte)
+      // o un fotograma largo (el reloj ha avanzado sin dibujar) se mide entera, como antes
+      const salto = this.dtLuz > 0.1 || p.distanceToSquared(this.posLuz) > 1;
+      const m = this.luz.muestraEscalonada(p, salto ? Infinity : RAYOS_POR_CUADRO);
+      this.posLuz.copy(p);
       for (let i = 0; i < 18; i++) obj[i] = m.indirecta[i] + m.directa[i];
       averiada = m.averiada;
-      const li = luminanciasCubo(m.indirecta).reduce((x, y) => x + y, 0);
-      const lt = luminanciasCubo(obj).reduce((x, y) => x + y, 0);
+      const li = sumaLuminancias(m.indirecta);
+      const lt = sumaLuminancias(obj);
       this.fraccionInd += ((lt > 1e-6 ? li / lt : 1) - this.fraccionInd) * (this.cuboListo ? 1 - Math.exp(-this.dtLuz / RESPUESTA_LUZ) : 1);
       u.uFraccionIndirecta.value = this.fraccionInd;
     } else {
@@ -761,7 +895,10 @@ export class VistaArma {
       const alb = this.luz!.albedoEn(h, this.tmpRGB);
       const k = (LINTERNA_CD * LINTERNA_OMEGA) / (Math.PI * d * d);
       cam.getWorldDirection(this.tmpV);
-      sumarDireccional(obj, [this.tmpV.x, this.tmpV.y, this.tmpV.z], [alb[0] * COLOR_LINTERNA[0] * k, alb[1] * COLOR_LINTERNA[1] * k, alb[2] * COLOR_LINTERNA[2] * k]);
+      const ld = this.linternaDir, le = this.linternaE;
+      ld[0] = this.tmpV.x; ld[1] = this.tmpV.y; ld[2] = this.tmpV.z;
+      le[0] = alb[0] * COLOR_LINTERNA[0] * k; le[1] = alb[1] * COLOR_LINTERNA[1] * k; le[2] = alb[2] * COLOR_LINTERNA[2] * k;
+      sumarDireccional(obj, ld, le);
     }
     const f = this.cuboListo ? 1 - Math.exp(-this.dtLuz / RESPUESTA_LUZ) : 1;
     acercarCubo(this.cuboFijo, obj, f);
@@ -773,15 +910,17 @@ export class VistaArma {
       const fa = this.nivel.lightmap?.averiada ? factorAveriada(this.tiempo) : 1;
       for (let i = 0; i < 18; i++) this.cubo[i] += averiada[i] * fa * kCal;
     }
-    const emerg = this.nivel.luces.find((l) => l.tipo === 'emergencia');
+    const emerg = this.emergencia;
     if (emerg && this.luz) {
       const ang = baliza(this.tiempo).angulo;
-      const c = [emerg.pos[0], emerg.pos[1], emerg.pos[2] + BALIZA.adelanto];
-      const eje = [Math.sin(ang) * 2, 0.25, Math.cos(ang) * 2];
+      const t = this.tmpBaliza;
+      const c = t.c, eje = t.eje, dir = t.dir, e = t.e, pp = t.pp;
+      c[0] = emerg.pos[0]; c[1] = emerg.pos[1]; c[2] = emerg.pos[2] + BALIZA.adelanto;
+      eje[0] = Math.sin(ang) * 2; eje[1] = 0.25; eje[2] = Math.cos(ang) * 2;
       const le = Math.hypot(eje[0], eje[1], eje[2]);
-      const dir = [0, 0, 0], e = [0, 0, 0];
-      const pp = [p.x, p.y, p.z];
-      if (foco(pp, c, [eje[0] / le, eje[1] / le, eje[2] / le], BALIZA.intensidad, emerg.color, BALIZA.alcance, BALIZA.angulo, BALIZA.penumbra, dir, e)
+      eje[0] /= le; eje[1] /= le; eje[2] /= le;
+      pp[0] = p.x; pp[1] = p.y; pp[2] = p.z;
+      if (foco(pp, c, eje, BALIZA.intensidad, emerg.color, BALIZA.alcance, BALIZA.angulo, BALIZA.penumbra, dir, e)
         && this.luz.visibleDesde(p, c, 'baliza')) sumarDireccional(this.cubo, dir, e);
     }
     for (let i = 0; i < 6; i++) u.uCubo.value[i].set(this.cubo[i * 3], this.cubo[i * 3 + 1], this.cubo[i * 3 + 2]);
@@ -789,6 +928,17 @@ export class VistaArma {
   }
   private readonly tmpV = new THREE.Vector3();
   private readonly tmpRGB: RGB = [0, 0, 0];
+  private readonly pesos: number[] = [];
+  /** Punto en el que se midió la luz del sitio en el fotograma anterior. */
+  private readonly posLuz = new THREE.Vector3(1e9, 1e9, 1e9);
+  private readonly tmpBaliza = { c: [0, 0, 0], eje: [0, 0, 0], dir: [0, 0, 0], e: [0, 0, 0], pp: [0, 0, 0] };
+  private readonly linternaDir: [number, number, number] = [0, 0, 0];
+  private readonly linternaE: [number, number, number] = [0, 0, 0];
+  private get emergencia(): DatosNivel['luces'][number] | null {
+    if (this.emergenciaCache === undefined) this.emergenciaCache = this.nivel.luces.find((l) => l.tipo === 'emergencia') ?? null;
+    return this.emergenciaCache;
+  }
+  private emergenciaCache: DatosNivel['luces'][number] | null | undefined = undefined;
   private dtLuz = Infinity;
   private fraccionInd = 1;
 
@@ -876,6 +1026,14 @@ export class VistaArma {
       pose: { x: this.ultimo.x, y: this.ultimo.y, z: this.ultimo.z, rx: this.ultimo.rx, ry: this.ultimo.ry, rz: this.ultimo.rz },
       triangulos: this.triangulos,
       bytes: this.bytes,
+      carga: { ...this.carga, pasos: { ...this.carga.pasos } },
     };
   }
+}
+
+/** Suma de las luminancias de las seis caras de un cubo (como `luminanciasCubo(c)` sumado, sin reservar). */
+function sumaLuminancias(c: Cubo): number {
+  let s = 0;
+  for (let i = 0; i < 6; i++) s += luminancia(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]);
+  return s;
 }

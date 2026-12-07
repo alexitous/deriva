@@ -3,6 +3,8 @@
 // Se sustituirá por los modelos definitivos; mientras, cuesta 6 llamadas de dibujo como mucho.
 
 import * as THREE from 'three';
+import { subirRango } from './enemigos/fundido';
+import { perfil } from '../sim/perfil';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { Vec3 } from '../nivel/tipos';
 import { Azar } from '../sim/azar';
@@ -12,6 +14,8 @@ import type { Dron } from '../sim/enemigos';
 import { RECOGIDAS, TORRETA } from '../sim/datos/economia';
 
 const TIPOS: readonly TipoEnemigo[] = ['reptador', 'escupidor', 'coloso'];
+const NINGUNO: readonly Dron[] = [];
+const B_PROVISIONAL = perfil.bloque('dib.provisional');
 const MAX_POR_TIPO = 15;
 const MAX_PUNTOS = 320;
 const MAX_TRAZAS = 48;
@@ -333,6 +337,12 @@ export class VistaProvisional {
 
   /** Por fotograma: coloca drones y efectos. `tiempo` en segundos de juego. */
   actualizar(camara: THREE.PerspectiveCamera, tiempo: number): void {
+    const t0 = perfil.ahora();
+    this.actualizarSinMedir(camara, tiempo);
+    B_PROVISIONAL.sumar(t0);
+  }
+
+  private actualizarSinMedir(camara: THREE.PerspectiveCamera, tiempo: number): void {
     const dt = this.tAnterior === null ? 0 : Math.min(0.1, Math.max(0, tiempo - this.tAnterior));
     this.tAnterior = tiempo;
     this.escalaMira = innerHeight / (2 * Math.tan(THREE.MathUtils.degToRad(camara.fov) / 2));
@@ -487,13 +497,14 @@ export class VistaProvisional {
   }
 
   private dibujarDrones(tiempo: number): void {
-    const cuenta = new Map<TipoEnemigo, number>();
-    for (const t of TIPOS) cuenta.set(t, 0);
-    const drones = this.partida?.gestor.drones ?? [];
+    const cuenta = this.cuentaTipos;
+    for (const t of TIPOS) cuenta[t] = 0;
+    // con los tres modelos cargados no queda nada provisional que dibujar
+    const drones = this.ocultar.size >= TIPOS.length ? NINGUNO : this.partida?.gestor.drones ?? NINGUNO;
     for (const d of drones) {
       if (d.estado === 'inactivo' || this.ocultar.has(d.tipo)) continue;
       const malla = this.mallas.get(d.tipo)!;
-      const i = cuenta.get(d.tipo)!;
+      const i = cuenta[d.tipo];
       if (i >= MAX_POR_TIPO) continue;
       const esc = this.aspecto(d, tiempo, this.c);
       // El escupidor flota: un vaivén suave.
@@ -502,18 +513,11 @@ export class VistaProvisional {
       this.m.compose(this.v.set(d.pos[0], y, d.pos[2]), this.q, this.s.set(esc, esc, esc));
       malla.setMatrixAt(i, this.m);
       malla.setColorAt(i, this.c);
-      cuenta.set(d.tipo, i + 1);
+      cuenta[d.tipo] = i + 1;
     }
-    for (const [t, malla] of this.mallas) {
-      const n = cuenta.get(t)!;
-      malla.count = n;
-      malla.visible = n > 0;
-      if (n > 0) {
-        malla.instanceMatrix.needsUpdate = true;
-        malla.instanceColor!.needsUpdate = true;
-      }
-    }
+    for (const t of TIPOS) this.cerrarInstancias(this.mallas.get(t)!, cuenta[t]);
   }
+  private readonly cuentaTipos: Record<TipoEnemigo, number> = { reptador: 0, escupidor: 0, coloso: 0 };
 
   /** Recogidas: giran, flotan y parpadean cada vez más deprisa antes de caducar. */
   private dibujarRecogidas(tiempo: number): void {
@@ -553,14 +557,20 @@ export class VistaProvisional {
     this.cerrarInstancias(m, n);
   }
 
+  /** Fija el recuento y sube solo las instancias usadas (nada si no hay ninguna). */
   private cerrarInstancias(m: THREE.InstancedMesh, n: number): void {
     m.count = n;
     m.visible = n > 0;
     if (n > 0) {
-      m.instanceMatrix.needsUpdate = true;
-      m.instanceColor!.needsUpdate = true;
+      let r = this.rangos.get(m);
+      if (!r) this.rangos.set(m, (r = [{ start: 0, count: 0 }, { start: 0, count: 0 }]));
+      subirRango(m.instanceMatrix, r[0], n * 16);
+      subirRango(m.instanceColor!, r[1], n * 3);
     }
   }
+  private readonly rangos = new Map<THREE.InstancedMesh, { start: number; count: number }[]>();
+  private readonly rangosPuntos = [{ start: 0, count: 0 }, { start: 0, count: 0 }, { start: 0, count: 0 }];
+  private readonly rangosTrazas = [{ start: 0, count: 0 }, { start: 0, count: 0 }];
 
   /** Recogidas dibujadas ahora (pruebas). */
   get recogidasDibujadas(): number {
@@ -599,25 +609,21 @@ export class VistaProvisional {
     const col = g.getAttribute('color') as THREE.BufferAttribute;
     const tam = g.getAttribute('tam') as THREE.BufferAttribute;
     let n = 0;
-    const poner = (p: Vec3, r: number, gr: number, b: number, t: number) => {
-      if (n >= MAX_PUNTOS) return;
-      pos.setXYZ(n, p[0], p[1], p[2]);
-      col.setXYZ(n, r, gr, b);
-      tam.setX(n, t);
-      n++;
-    };
     // Los proyectiles de los escupidores los dibuja `vista/proyectiles.ts` con su radio real.
     for (const p of this.particulas) {
+      if (n >= MAX_PUNTOS) break;
       const k = p.vida / p.vidaMax;
-      poner(p.pos, p.color[0] * k, p.color[1] * k, p.color[2] * k, p.tam);
+      pos.setXYZ(n, p.pos[0], p.pos[1], p.pos[2]);
+      col.setXYZ(n, p.color[0] * k, p.color[1] * k, p.color[2] * k);
+      tam.setX(n, p.tam);
+      n++;
     }
     g.setDrawRange(0, n);
     this.puntos.visible = n > 0;
-    if (n > 0) {
-      pos.needsUpdate = true;
-      col.needsUpdate = true;
-      tam.needsUpdate = true;
-    }
+    const r = this.rangosPuntos;
+    subirRango(pos, r[0], n * 3);
+    subirRango(col, r[1], n * 3);
+    subirRango(tam, r[2], n);
   }
 
   private dibujarTrazas(): void {
@@ -642,10 +648,8 @@ export class VistaProvisional {
     }
     g.setDrawRange(0, n * 2);
     this.trazas.visible = n > 0;
-    if (n > 0) {
-      pos.needsUpdate = true;
-      col.needsUpdate = true;
-    }
+    subirRango(pos, this.rangosTrazas[0], n * 6);
+    subirRango(col, this.rangosTrazas[1], n * 6);
   }
 
   private dibujarFogonazo(camara: THREE.PerspectiveCamera, _dt: number): void {

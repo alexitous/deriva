@@ -30,6 +30,18 @@ describe('PasoFijo', () => {
     expect(vistos.every((p) => p === 1 / 60)).toBe(true);
   });
 
+  it('con fotogramas lentos seguidos nunca pasa de 3 pasos (sin espiral) y lo apunta', () => {
+    const b = new PasoFijo();
+    for (let i = 0; i < 20; i++) {
+      expect(b.avanzar(0.25, () => {})).toBe(3);
+      expect(b.ultimos).toBe(3);
+    }
+    // al volver a 60 fps, como mucho un paso de más por el resto acumulado
+    expect(b.avanzar(1 / 60, () => {})).toBeLessThanOrEqual(2);
+    expect(b.avanzar(1 / 60, () => {})).toBe(1);
+    expect(b.ultimos).toBe(1);
+  });
+
   it('ignora dt negativo', () => {
     expect(new PasoFijo().avanzar(-1, () => {})).toBe(0);
   });

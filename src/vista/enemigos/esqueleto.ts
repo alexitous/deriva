@@ -49,13 +49,17 @@ export class Esqueleto extends Jerarquia<ParteEsqueleto> {
   readonly testigoLuz: THREE.Vector3;
   private readonly ejes: THREE.Vector3[];
   private readonly pies: THREE.Vector3[];
+  /** Índice de la tibia de cada pata (donde va el pie). */
+  private readonly tibias: number[];
+  private readonly iCabeza: number;
+  private readonly iTestigo: number;
   private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly q2 = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
   private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
 
-  constructor(datos: DatosReptador, private readonly patas: Pata[]) {
+  constructor(datos: DatosReptador, patas: Pata[]) {
     const { nombres, info } = orden(datos);
     super(datos, nombres, (n) => info.get(n)!);
     this.pivoteCuerpo = new THREE.Vector3(...datos.partes.cuerpo.pivote);
@@ -63,6 +67,9 @@ export class Esqueleto extends Jerarquia<ParteEsqueleto> {
     this.pies = patas.map((pt) => new THREE.Vector3(...pt.pie));
     this.ojo = new THREE.Vector3(...datos.puntos.ojo.pos);
     this.testigoLuz = new THREE.Vector3(...datos.puntos.testigo_luz.pos);
+    this.tibias = patas.map((pt) => this.indice.get(`pata${pt.indice}_tibia`)!);
+    this.iCabeza = this.indice.get('cabeza')!;
+    this.iTestigo = this.indice.get('testigo')!;
   }
 
   /** Matriz de mundo del cuerpo para una raíz y una pose. */
@@ -114,18 +121,17 @@ export class Esqueleto extends Jerarquia<ParteEsqueleto> {
 
   /** Pie `i` en el mundo a partir de las matrices compuestas. */
   pie(i: number, mats: THREE.Matrix4[], out: THREE.Vector3): THREE.Vector3 {
-    const tibia = this.indice.get(`pata${this.patas[i].indice}_tibia`)!;
-    return out.copy(this.pies[i]).applyMatrix4(mats[tibia]);
+    return out.copy(this.pies[i]).applyMatrix4(mats[this.tibias[i]]);
   }
 
   /** Ojo en el mundo y dirección a la que mira (unitaria). */
   ojoMundo(mats: THREE.Matrix4[], pos: THREE.Vector3, dir: THREE.Vector3): void {
-    const m = mats[this.indice.get('cabeza')!];
+    const m = mats[this.iCabeza];
     pos.copy(this.ojo).applyMatrix4(m);
     dir.set(0, 0, -1).transformDirection(m);
   }
 
   testigoMundo(mats: THREE.Matrix4[], pos: THREE.Vector3): THREE.Vector3 {
-    return pos.copy(this.testigoLuz).applyMatrix4(mats[this.indice.get('testigo')!]);
+    return pos.copy(this.testigoLuz).applyMatrix4(mats[this.iTestigo]);
   }
 }

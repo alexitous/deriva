@@ -1492,6 +1492,130 @@ check('proyectil: el anillo del área dura un instante y la mancha unos segundos
 await pp.close();
 check('pulido: sin errores de consola', errores.length === errPul, errores.slice(errPul).join(' | '));
 
+// ───────────────────────── Rendimiento en móvil (H5.2) ─────────────────────────
+// Bloque propio: variables con prefijo `pf`. Un navegador aparte con la memoria precisa activada.
+const pfNavegador = await chromium.launch({
+  executablePath: process.env.CHROMIUM || '/root/.hermes/tools/chromium-1248/chrome-linux64/chrome',
+  args: ['--no-sandbox', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--enable-precise-memory-info'],
+});
+const pfErrores = [];
+const pfAbrir = async (consulta) => {
+  const pg = await pfNavegador.newPage({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1 });
+  pg.on('pageerror', (e) => pfErrores.push(String(e)));
+  await pg.goto(URL0 + consulta, { waitUntil: 'commit', timeout: 90000 });
+  await pg.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+  return pg;
+};
+// pf1. La GPU sin render en coma flotante (algunas Mali): `?sinflotante` anula las extensiones antes de
+// crear la vista. El arma tiene que cargar igual, sin error, y las sondas recortadas de los drones irse
+// por el camino de reserva (las del nivel) en vez de prefiltrar en un búfer incompleto.
+const pfSin = await pfAbrir('?capture&shot&sinflotante');
+await pfSin.waitForFunction('lab.armaVista().cargado || lab.armaVista().carga.fase === "error"', null, { timeout: 180000 });
+await pfSin.waitForFunction('lab.reptadores().cargado || lab.reptadores().error', null, { timeout: 180000 });
+const pfArmaSin = await pfSin.evaluate(() => {
+  lab.calidad('alto');
+  for (let i = 0; i < 4; i++) lab.step(1 / 60, 1);
+  const gl = document.getElementById('lienzo').getContext('webgl2');
+  const a = lab.armaVista();
+  return {
+    cargado: a.cargado, error: a.error, visible: a.visible, carga: a.carga,
+    sinExt: !gl.getExtension('EXT_color_buffer_float') && !gl.getExtension('EXT_color_buffer_half_float'),
+  };
+});
+await pfSin.waitForFunction('lab.perfil().carga.sondas.reserva', null, { timeout: 30000 }).catch(() => {});
+const pfSondasSin = await pfSin.evaluate(() => lab.perfil().carga.sondas);
+check('pf: con ?sinflotante la GPU no ofrece render en coma flotante', pfArmaSin.sinExt);
+check('pf: el arma carga sin extensiones de coma flotante (sin error y dibujada)', pfArmaSin.cargado && !pfArmaSin.error && pfArmaSin.visible,
+  `fase=${pfArmaSin.carga.fase} intentos=${pfArmaSin.carga.intentos} error=${pfArmaSin.error ?? 'ninguno'}`);
+check('pf: sin coma flotante las sondas recortadas van por el camino de reserva', pfSondasSin.reserva && pfSondasSin.ms.length === 0,
+  `reserva=${pfSondasSin.reserva} prefiltradas=${pfSondasSin.ms.length}`);
+await pfSin.close();
+
+// pf2. La escena de `?diag` con 12 drones (8 reptadores, 3 escupidores y un coloso) delante del jugador.
+const pf = await pfAbrir('?capture&shot');
+await pf.waitForFunction('lab.armaVista().cargado && lab.reptadores().cargado && lab.escupidores().cargado && lab.colosos().cargado', null, { timeout: 180000 });
+const pfDoce = (cal) => pf.evaluate((cal) => {
+  lab.reset();
+  lab.calidad(cal);
+  lab.empezar({ sinOleadas: true });
+  lab.invulnerable(true);
+  const tipos = ['reptador', 'reptador', 'reptador', 'reptador', 'reptador', 'reptador', 'reptador', 'reptador', 'escupidor', 'escupidor', 'escupidor', 'coloso'];
+  tipos.forEach((t, i) => lab.aparecer(t, -2.4 + (i % 4) * 1.6, 0, -2 - Math.floor(i / 4) * 2.2));
+  lab.step(1 / 60, 30);
+  return lab.partida().drones;
+}, cal);
+// CPU de animar los 12 (solo el `actualizar` de los tres tipos, sin render): objetivo en el móvil < 3 ms,
+// es decir < 0,3 ms aquí. La máquina la comparten otros procesos: se toma la mejor de 12 tandas de 60.
+const pfCpu = {};
+for (const cal of ['bajo', 'alto']) {
+  const n = await pfDoce(cal);
+  pfCpu[cal] = { n, ...(await pf.evaluate(() => lab.cpuDrones(60, 12))) };
+}
+for (const cal of ['bajo', 'alto']) {
+  const c = pfCpu[cal];
+  check(`pf: CPU de animar 12 drones en calidad ${cal} < 0,3 ms por fotograma`, c.n === 12 && c.mejor < 0.3,
+    `${c.mejor.toFixed(3)} ms la mejor tanda (media de las tandas ${c.media.toFixed(3)} ms), ${c.animados.toFixed(1)} drones animados por fotograma`);
+}
+// Desglose por bloques (lo que imprime `?diag`), con 60 fotogramas dibujados en calidad baja.
+await pfDoce('bajo');
+const pfPerfil = await pf.evaluate(() => { lab.perfil(true); for (let i = 0; i < 60; i++) lab.step(1 / 60, 1); return lab.perfil(); });
+console.log('     perfil de CPU (ms por fotograma, media de 60 dibujados; calidad baja, 12 drones):');
+for (const [k, v] of Object.entries(pfPerfil.ms)) console.log(`       ${k.padEnd(20)} ${v.toFixed(3).padStart(7)}   (peor ${pfPerfil.peor[k].toFixed(2)})`);
+console.log('     carga (ms por paso):', JSON.stringify(pfPerfil.carga, (k, v) => (typeof v === 'number' ? Math.round(v) : v)));
+check('pf: lab.perfil() da el desglose de simulación, drones y dibujo', pfPerfil.cuadros >= 60
+  && ['sim', 'sim.drones', 'sim.separacion', 'sim.navegacion', 'drones', 'drones.animar', 'drones.ik', 'drones.instancias', 'drones.luzZona', 'dib.hud', 'dib.arma', 'dib.proyectiles', 'dib.provisional'].every((k) => k in pfPerfil.ms),
+  Object.keys(pfPerfil.ms).join(', '));
+// (el coloso no tiene modelo simplificado)
+const pfBajo = await pf.evaluate(() => ({ r: lab.reptadores().lod, e: lab.escupidores().lod }));
+check('pf: en calidad baja reptadores y escupidores van todos con el modelo simplificado', pfBajo.r.cerca === 0 && pfBajo.e.cerca === 0
+  && pfBajo.r.lejos + pfBajo.e.lejos > 0, `simplificados: ${pfBajo.r.lejos} reptadores + ${pfBajo.e.lejos} escupidores`);
+
+// pf3. Ninguna reserva grande de memoria por fotograma: muestreo del montón (CDP) con 60 fotogramas
+// dibujados y, si no se puede, `performance.memory` (tolerante: si el navegador no lo da, no se comprueba).
+let pfKb = null, pfCamino = '';
+try {
+  const cdp = await pf.context().newCDPSession(pf);
+  await cdp.send('HeapProfiler.enable');
+  await cdp.send('HeapProfiler.startSampling', { samplingInterval: 1024, includeObjectsCollectedByMajorGC: true, includeObjectsCollectedByMinorGC: true });
+  await pf.evaluate(() => { for (let i = 0; i < 60; i++) lab.step(1 / 60, 1); });
+  const { profile } = await cdp.send('HeapProfiler.stopSampling');
+  pfKb = profile.samples.reduce((a, s) => a + s.size, 0) / 60 / 1024;
+  pfCamino = 'muestreo del montón';
+} catch (e) {
+  const m = await pf.evaluate(() => {
+    const mem = performance.memory;
+    if (!mem) return null;
+    const a = mem.usedJSHeapSize;
+    for (let i = 0; i < 60; i++) lab.step(1 / 60, 1);
+    return (mem.usedJSHeapSize - a) / 60 / 1024;
+  });
+  if (m !== null && m >= 0) { pfKb = m; pfCamino = 'performance.memory (crecimiento)'; }
+}
+if (pfKb === null) console.log('     reservas por fotograma: no medibles en este navegador (no se comprueba)');
+else check('pf: reservas de memoria por fotograma < 256 KB (12 drones, todo el fotograma)', pfKb < 256, `${pfKb.toFixed(1)} KB por fotograma (${pfCamino})`);
+
+// pf4. Paso fijo: como mucho 3 pasos por fotograma, también con fotogramas de 250 ms (el atraso se
+// descarta), y uno por fotograma a 60 fps.
+const pfPasos = await pf.evaluate(() => {
+  lab.perfil(true);
+  for (let i = 0; i < 6; i++) lab.step(0.25, 1);
+  const lento = lab.perfil();
+  // (el primer fotograma normal puede recoger el resto acumulado del último lento)
+  lab.step(1 / 60, 2, false);
+  lab.perfil(true);
+  for (let i = 0; i < 6; i++) lab.step(1 / 60, 1);
+  const normal = lab.perfil();
+  return { lentoPeor: lento.peor['sim.pasos'], lentoMedia: lento.ms['sim.pasos'], normalPeor: normal.peor['sim.pasos'], normalMedia: normal.ms['sim.pasos'] };
+});
+check('pf: como mucho 3 pasos de simulación por fotograma (fotogramas de 250 ms)', pfPasos.lentoPeor === 3 && pfPasos.lentoMedia === 3,
+  `peor ${pfPasos.lentoPeor}, media ${pfPasos.lentoMedia}`);
+check('pf: un paso por fotograma a 60 fps', pfPasos.normalPeor <= 1 && pfPasos.normalMedia >= 0.99 && pfPasos.normalMedia <= 1.01,
+  `peor ${pfPasos.normalPeor}, media ${pfPasos.normalMedia.toFixed(2)}`);
+await pf.screenshot({ path: path.join(OUT, 'rendimiento_12_drones.png'), timeout: 400000 });
+await pf.close();
+await pfNavegador.close();
+check('pf: sin errores de página', pfErrores.length === 0, pfErrores.join(' | '));
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');

@@ -32,6 +32,13 @@ import { Rejilla } from '../sim/nav/rejilla';
 import { Director, Marcador } from '../sim/oleadas';
 import { AlmacenMemoria } from '../sim/oleadas/simular';
 import { admiteTipo, puntosAparicion } from '../sim/partida/apariciones';
+import { perfil } from '../sim/perfil';
+
+// Bloques del perfil de CPU (`window.lab.perfil()`).
+const B_PARTIDA = perfil.bloque('sim.partida');
+const B_COMBATE = perfil.bloque('dib.combate');
+const B_HUD = perfil.bloque('dib.hud');
+const B_ARMA = perfil.bloque('dib.arma');
 
 /** Fuerza (0-1) de la sacudida por disparo de cada arma: muy leve, el arma ya tiene su retroceso. */
 const SACUDIDA_DISPARO: Readonly<Record<ArmaId, number>> = { pistola: 0.04, fusil: 0.03, escopeta: 0.08 };
@@ -138,7 +145,7 @@ export function instalarCombate(d: DepsCombate) {
   // Arma en primera persona (H1.2b): su fogonazo sustituye al provisional, que se saca de la vista.
   const arma = new VistaArma(d.vista, d.datos, d.jugador);
   provisional.grupo.getObjectByName('fogonazo')?.layers.set(31);
-  d.vista.alDibujar((cam, t) => arma.actualizar(cam, t));
+  d.vista.alDibujar((cam, t) => { const t0 = perfil.ahora(); arma.actualizar(cam, t); B_ARMA.sumar(t0); });
   void arma.cargar(import.meta.env.BASE_URL + 'armas/');
   // Las trazadoras salen de la boca real del arma.
   provisional.origenTrazas = (cam, out) => arma.bocaEnMundo(cam, out);
@@ -174,8 +181,12 @@ export function instalarCombate(d: DepsCombate) {
     reflejarTienda();
   }
   /** Con la tienda abierta el HUD y los controles táctiles de debajo se ocultan (se transparentaban). */
+  let tiendaReflejada: boolean | null = null;
   function reflejarTienda(): void {
     hud.ocultar = tienda.abierta;
+    // solo se toca el DOM si cambia (una clase en <html> invalida el estilo de toda la página)
+    if (tienda.abierta === tiendaReflejada) return;
+    tiendaReflejada = tienda.abierta;
     if (tienda.abierta) hud.raiz.hidden = true;
     document.documentElement.classList.toggle('tienda-abierta', tienda.abierta);
   }
@@ -235,6 +246,8 @@ export function instalarCombate(d: DepsCombate) {
   }
 
   let faseAnterior: FaseJuego = juego.fase;
+  /** Cuerpo del jugador que se pasa a la partida en cada paso (reutilizado: sin reservas). */
+  const cuerpo = { pos: d.jugador.pos, ojos: d.jugador.ojos, yaw: 0, pitch: 0, vel: 0 };
 
   /** Impulsos de la sacudida: daño recibido y retroceso al disparar. Avanza el muelle. */
   function sacudir(ev: readonly import('./juego').EventoJuego[], tiempo: number): void {
@@ -264,7 +277,7 @@ export function instalarCombate(d: DepsCombate) {
     if (vivos.length === 0 || vivos.length + p.director.pendientes > FLECHA_QUEDAN) return null;
     const o = d.jugador.ojos, yaw = d.jugador.yaw, pitch = d.jugador.pitch;
     const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const r = d.lienzo.getBoundingClientRect();
+    const r = rectLienzo();
     let mejor: ReturnType<typeof flechaBorde> = null;
     let dMin = Infinity;
     for (const x of vivos) {
@@ -278,6 +291,15 @@ export function instalarCombate(d: DepsCombate) {
     }
     return mejor;
   }
+
+  // Rectángulo del lienzo: leerlo en cada fotograma fuerza la maquetación; se guarda y se renueva al
+  // cambiar el tamaño de la ventana.
+  let rect: DOMRect | null = null;
+  const rectLienzo = (): DOMRect => (rect ??= d.lienzo.getBoundingClientRect());
+  addEventListener('resize', () => { rect = null; });
+  addEventListener('orientationchange', () => { rect = null; });
+  // El último gancho de la vista cierra el fotograma del perfil (el próximo empieza con la simulación).
+  d.vista.alDibujar(() => perfil.cerrarCuadro());
 
   return {
     juego,
@@ -303,13 +325,18 @@ export function instalarCombate(d: DepsCombate) {
 
     /** Un paso fijo de la partida (después de mover al jugador). */
     paso(dt: number): void {
+      const t0 = perfil.ahora();
       juego.disparoAutomatico = d.tactil && d.ajustes().disparoAuto;
       const j = d.jugador;
-      juego.paso(dt, { pos: j.pos, ojos: j.ojos, yaw: j.yaw, pitch: j.pitch, vel: j.vel }, d.combate);
+      const c = cuerpo;
+      c.pos = j.pos; c.ojos = j.ojos; c.yaw = j.yaw; c.pitch = j.pitch; c.vel = j.vel;
+      juego.paso(dt, c, d.combate);
+      B_PARTIDA.sumar(t0);
     },
 
     /** Antes de cada render: HUD, pantallas y eventos para la vista provisional. */
     dibujar(tiempo: number): void {
+      const t0 = perfil.ahora();
       const ev = juego.vaciarEventos();
       provisional.recibir(juego.partida, ev);
       proyectiles.recibir(juego.partida, ev);
@@ -323,6 +350,7 @@ export function instalarCombate(d: DepsCombate) {
       reflejarTienda();
       // Se cerró sola (se alejó o empezó la oleada): con ratón se recupera el puntero.
       if (abierta && !tienda.abierta && juego.fase === 'jugando') bloquear();
+      const tHud = perfil.ahora();
       hud.flecha(flechaDron(provisional.escalaMira));
       hud.actualizar(juego, ev, tiempo, provisional.escalaMira, d.jugador.vel > UMBRAL_MOVIENDOSE);
       if (juego.fase !== faseAnterior) {
@@ -330,6 +358,8 @@ export function instalarCombate(d: DepsCombate) {
         faseAnterior = juego.fase;
       }
       pantallas.actualizar();
+      B_HUD.sumar(tHud);
+      B_COMBATE.sumar(t0);
     },
 
     /**
@@ -443,7 +473,7 @@ export function instalarCombate(d: DepsCombate) {
       const z = e[2] * p[0] + e[6] * p[1] + e[10] * p[2] + e[14];
       if (z >= 0) return null;
       const nx = (pr[0] * x + pr[8] * z) / -z, ny = (pr[5] * y + pr[9] * z) / -z;
-      const r = d.lienzo.getBoundingClientRect();
+      const r = rectLienzo();
       return [r.left + (nx * 0.5 + 0.5) * r.width, r.top + (0.5 - ny * 0.5) * r.height];
     },
 

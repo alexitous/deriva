@@ -4,6 +4,9 @@
 // sincronización con la simulación (vivos y cadáveres), raíz suavizada y apartada de las paredes,
 // destello y sacudida por daño y las medidas de los pies para `window.lab`. Cada tipo pone la
 // animación (`animar`) y sus eventos propios. Lee la simulación y nunca la modifica.
+// CPU (H5.2, ver `plan.ts`): los lejanos y los que no se ven se animan a menos fotogramas por segundo
+// (cada dron guarda las matrices de su última animación), el tinte de la zona se recalcula por
+// turnos, y en calidad baja todos van con el simplificado y sin sombras de contacto ni halos.
 import * as THREE from 'three';
 import type { DatosNivel, Vec3 } from '../../nivel/tipos';
 import type { EventoPartida, Partida } from '../../sim/partida';
@@ -18,9 +21,13 @@ import { EfectosDrones } from './efectos';
 import { EntornoDrones } from './entorno';
 import { ModeloFundido, type Canal } from './fundido';
 import { Jerarquia } from './jerarquia';
-import { crearLod, type OpcionesLod } from './lod';
+import { ceder, crearLod, type OpcionesLod } from './lod';
 import type { Marcha } from './marcha';
 import { crearUniformes, materialDron, type UniformesReptador } from './material';
+import {
+  B_ANIMADOS, B_ANIMAR, B_DRONES, B_EFECTOS, B_ENTORNO, B_INSTANCIAS, B_LOD, B_LUZ, nuevoRitmo, pasoAnimacion, tocaTinte, type RitmoDron,
+} from './plan';
+import { perfil } from '../../sim/perfil';
 
 export interface ConfigTipo {
   tipo: TipoEnemigo;
@@ -56,7 +63,9 @@ export interface VisualBase {
   semilla: number;
   raiz: { x: number; y: number; z: number; yaw: number };
   aparte: [number, number];
-  posPrev: [number, number] | null;
+  posPrev: [number, number];
+  /** `posPrev` vale (la primera vez no hay posición anterior). */
+  hayPrev: boolean;
   vel: [number, number];
   velEscalar: number;
   yawPrev: number;
@@ -79,6 +88,15 @@ export interface VisualBase {
   /** Pies (cinemática directa) del fotograma anterior y si estaban apoyados. */
   piesPrev: THREE.Vector3[];
   apoyadosPrev: boolean[];
+  /** Cuándo se anima (H5.2) y las matrices de la última animación (16 números por parte). */
+  ritmo: RitmoDron;
+  matrices: Float32Array;
+  /** Tinte de la luz de la zona recalculado por turnos (el dibujado se le acerca suavemente). */
+  tinteObj: THREE.Color;
+  enCuadro: boolean;
+  dist: number;
+  /** Orden por distancia entre los drones en cuadro (0 = el más cercano). */
+  puesto: number;
 }
 
 /** Medidas de un fotograma (para `window.lab`). */
@@ -109,9 +127,14 @@ export interface EstadoTipo {
   bytes: number;
   triangulos: number;
   escala: number;
+  /** Milisegundos de cada paso de la carga (el LOD incluye las esperas al ceder el hilo). */
+  carga: Record<string, number>;
 }
 
 const Y = new THREE.Vector3(0, 1, 0);
+/** Color del halo del ojo por defecto. */
+const OJO_ROJO: readonly number[] = [1, 0.012, 0.006];
+const porDistancia = (a: { dist: number }, b: { dist: number }) => a.dist - b.dist;
 
 export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModelo> {
   readonly grupo = new THREE.Group();
@@ -132,6 +155,9 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
   protected readonly mRaiz = new THREE.Matrix4();
   protected readonly mInv = new THREE.Matrix4();
   protected peor = '';
+  /** Datos del peor pie del último fotograma (el texto `peor` se compone al pedir el estado). */
+  private readonly peorDatos = { id: 0, estado: '', pie: 0, v: 0, giro: 0 };
+  private hayPeor = false;
   private pendientes: EventoPartida[] = [];
   private tAnterior: number | null = null;
   private marca = 0;
@@ -141,7 +167,10 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
   private ultimo = { desl: 0, err: 0, apoy: 0, ms: 0, msMedia: 0 };
   private readonly frustum = new THREE.Frustum();
   private readonly esfera: THREE.Sphere;
-  private readonly candidatos: { vis: V; d: number }[] = [];
+  private readonly candidatos: V[] = [];
+  private cuadro = 0;
+  /** Matriz de una parte leída de las guardadas de un dron (temporal). */
+  protected readonly mParte = new THREE.Matrix4();
   private readonly cercanos = new Set<V>();
   private readonly posTmp: Vec3 = [0, 0, 0];
 
@@ -160,10 +189,16 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
     return this.tiempo;
   }
 
+  /** Milisegundos de cada paso de la carga (`descarga`, `montar`, `lod`), para medir lo que bloquea. */
+  readonly carga: Record<string, number> = {};
+
   /** Descarga el modelo (`base` = carpeta `enemigos/`). Devuelve false si falla (anota el error). */
   async cargar(base: string): Promise<boolean> {
     try {
+      let t0 = performance.now();
       const r = await cargarModelo<D>(base, this.cfg.tipo, this.vista.gl);
+      this.carga.descarga = performance.now() - t0;
+      t0 = performance.now();
       const jer = new Jerarquia(r.datos, this.cfg.orden);
       r.escena.updateMatrixWorld(true);
       const geos = jer.partes.map((p) => {
@@ -178,8 +213,13 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
         materialDron(intensidad, r.texturas, this.uniformes, { matrices, nombre });
       this.completo = new ModeloFundido(geos, canales, this.cfg.capacidad, material(this.cfg.tipo), `${this.cfg.tipo}_completo`);
       this.grupo.add(this.completo.malla);
+      this.carga.montar = performance.now() - t0;
       if (this.cfg.lod) {
+        // el LOD se genera por trozos, cediendo el hilo (ver `crearLod`)
+        await ceder();
+        t0 = performance.now();
         const lod = await crearLod(geos, this.cfg.lod);
+        this.carga.lod = performance.now() - t0;
         this.simple = new ModeloFundido(lod.partes.map((x) => x.geometria), canales, this.cfg.capacidad, material(`${this.cfg.tipo}_lod`), `${this.cfg.tipo}_lod`);
         this.grupo.add(this.simple.malla);
       }
@@ -277,58 +317,120 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
   // ───────────────────────────── por fotograma ─────────────────────────────
 
   actualizar(cam: THREE.PerspectiveCamera, tiempo: number): void {
-    const t0 = performance.now();
+    const t0 = perfil.ahora();
     const dt = this.tAnterior === null ? 0 : limitar(tiempo - this.tAnterior, 0, 0.1);
     this.tAnterior = tiempo;
     this.tiempo = tiempo;
     if (!this.jer || !this.completo) return;
+    let t = perfil.ahora();
     this.entorno.fotograma(cam, tiempo);
+    B_ENTORNO.sumar(t);
     this.procesar();
     this.sincronizar();
     const ef = this.efectos;
     ef.fotograma(tiempo, dt);
-    const st: MedidasPies = { desl: 0, err: 0, apoy: 0 };
+    const st = this.st;
+    st.desl = 0; st.err = 0; st.apoy = 0;
     this.peor = '';
+    this.hayPeor = false;
+    // En calidad baja: todos con el simplificado, sin sombras de contacto ni halos.
+    const bajo = this.vista.calidad() === 'bajo';
+    t = perfil.ahora();
     cam.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.mInv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
     const cfg = this.cfg;
-    // Modelo completo para los `cercanos` más próximos en cuadro a menos de `distLod` (con la posición
-    // del fotograma anterior); el resto, el simplificado.
+    // En cuadro (con la posición de la simulación: la raíz de los que no se animan va atrasada) y
+    // modelo completo para los `cercanos` más próximos a menos de `distLod`; el resto, el simplificado.
     this.cercanos.clear();
     this.candidatos.length = 0;
     for (const vis of this.visuales.values()) {
-      if (!this.enCamara(vis)) continue;
-      const d = this.esfera.center.distanceTo(cam.position);
-      if (d < cfg.distLod || !this.simple) this.candidatos.push({ vis, d });
+      vis.enCuadro = this.enCamara(vis);
+      vis.dist = this.esfera.center.distanceTo(cam.position);
+      vis.puesto = 1e9;
+      if (vis.enCuadro) this.candidatos.push(vis);
     }
-    this.candidatos.sort((a, b) => a.d - b.d);
-    const maxCerca = this.simple ? cfg.cercanos : cfg.capacidad;
-    for (let k = 0; k < this.candidatos.length && k < maxCerca; k++) this.cercanos.add(this.candidatos[k].vis);
+    // en cuadro, por distancia: su puesto marca el ritmo de la animación (`plan.ts`)
+    this.candidatos.sort(porDistancia);
+    const maxCerca = bajo && this.simple ? 0 : this.simple ? cfg.cercanos : cfg.capacidad;
+    for (let k = 0, cerca = 0; k < this.candidatos.length; k++) {
+      const vis = this.candidatos[k];
+      // puesto entre todos los drones (de los tres tipos); los cadáveres, entre los de este tipo
+      vis.puesto = vis.dron ? ef.puesto(vis.dron.id, cam, this.partida?.gestor.drones ?? [], tiempo) : k;
+      if (cerca < maxCerca && (vis.dist < cfg.distLod || !this.simple)) { this.cercanos.add(vis); cerca++; }
+    }
+    B_LOD.sumar(t);
     this.completo.empezar();
     this.simple?.empezar();
+    const n = this.visuales.size;
+    const cuadro = ++this.cuadro;
+    const fTinte = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    let k = 0, animados = 0;
+    const partes = this.jer.partes.length;
     for (const vis of this.visuales.values()) {
-      this.animar(vis, dt, cam, st);
+      const paso = pasoAnimacion(vis.ritmo, dt, vis.enCuadro, vis.dist, vis.puesto);
+      if (paso >= 0) {
+        t = perfil.ahora();
+        this.animar(vis, paso, cam, st);
+        for (let j = 0; j < partes; j++) vis.matrices.set(this.mats[j].elements, j * 16);
+        B_ANIMAR.sumar(t);
+        animados++;
+      }
+      if (tocaTinte(k++, n, cuadro)) {
+        t = perfil.ahora();
+        this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, vis.tinteObj);
+        B_LUZ.sumar(t);
+      }
+      vis.tinte.lerp(vis.tinteObj, fTinte);
       vis.destello *= Math.exp(-dt / 0.07);
-      if (!this.enCamara(vis)) continue;
+      if (!vis.enCuadro) continue;
+      t = perfil.ahora();
       const m = this.cercanos.has(vis) || !this.simple ? this.completo : this.simple;
-      m.poner(this.mats, vis.tinte, vis.emis.ojo, vis.emis.testigo, vis.emis.extra, vis.emiCol, vis.destello);
+      m.ponerPlano(vis.matrices, vis.tinte, vis.emis.ojo, vis.emis.testigo, vis.emis.extra, vis.emiCol, vis.destello);
+      B_INSTANCIAS.sumar(t);
+      if (bajo) continue;
+      t = perfil.ahora();
       // sombra de contacto (se encoge al hundirse el cadáver)
       ef.manchas.poner(vis.raiz.x, vis.raiz.y, vis.raiz.z, cfg.radioMancha * this.sombra(vis));
       this.haloOjo(vis, cam);
       this.halosExtra(vis, cam);
+      B_EFECTOS.sumar(t);
     }
+    B_ANIMADOS.anadir(animados);
+    t = perfil.ahora();
     this.completo.terminar();
     this.simple?.terminar();
-    this.cuenta = { cerca: this.completo.cuantos, lejos: this.simple?.cuantos ?? 0 };
+    B_INSTANCIAS.sumar(t);
+    this.cuenta.cerca = this.completo.cuantos;
+    this.cuenta.lejos = this.simple?.cuantos ?? 0;
     this.enCuadro = this.cuenta.cerca + this.cuenta.lejos;
+    t = perfil.ahora();
     ef.terminar();
-    const ms = performance.now() - t0;
-    this.ultimo = { desl: st.desl, err: st.err, apoy: st.apoy, ms, msMedia: this.ultimo.msMedia ? this.ultimo.msMedia * 0.9 + ms * 0.1 : ms };
+    B_EFECTOS.sumar(t);
+    const ms = perfil.ahora() - t0;
+    B_DRONES.anadir(ms);
+    const u = this.ultimo;
+    u.desl = st.desl; u.err = st.err; u.apoy = st.apoy; u.ms = ms;
+    u.msMedia = u.msMedia ? u.msMedia * 0.9 + ms * 0.1 : ms;
+  }
+  private readonly st: MedidasPies = { desl: 0, err: 0, apoy: 0 };
+
+  /** En cuadro: esfera en la posición de la simulación (o en la raíz dibujada, si ya no hay dron). */
+  private enCamara(vis: V): boolean {
+    const d = vis.dron;
+    if (d) this.esfera.center.set(d.pos[0] + vis.aparte[0], d.pos[1] + this.cfg.alturaEsfera, d.pos[2] + vis.aparte[1]);
+    else this.esfera.center.set(vis.raiz.x, vis.raiz.y + this.cfg.alturaEsfera, vis.raiz.z);
+    return this.frustum.intersectsSphere(this.esfera);
   }
 
-  private enCamara(vis: V): boolean {
-    this.esfera.center.set(vis.raiz.x, vis.raiz.y + this.cfg.alturaEsfera, vis.raiz.z);
-    return this.frustum.intersectsSphere(this.esfera);
+  /** Un punto del JSON en el mundo con las matrices guardadas del dron (las de su última animación). */
+  protected puntoDron(vis: V, nombre: string, out: THREE.Vector3): THREE.Vector3 {
+    const pt = this.jer!.infoPunto(nombre);
+    return out.copy(pt.pos).applyMatrix4(this.mParte.fromArray(vis.matrices, pt.parte * 16));
+  }
+
+  /** Matriz de mundo guardada de la parte `i` del dron (de su última animación). */
+  protected matrizDron(vis: V, i: number): THREE.Matrix4 {
+    return this.mParte.fromArray(vis.matrices, i * 16);
   }
 
   /** Factor de la sombra (1 = viva; baja al hundirse el cadáver). */
@@ -337,7 +439,7 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
   }
 
   /** Resplandor del ojo, solo si mira hacia la cámara. */
-  protected haloOjo(vis: V, cam: THREE.Camera, color: readonly number[] = [1, 0.012, 0.006], tam = 0.045): void {
+  protected haloOjo(vis: V, cam: THREE.Camera, color: readonly number[] = OJO_ROJO, tam = 0.045): void {
     this.v.copy(cam.position).sub(vis.ojoPos);
     const dist = this.v.length();
     const cara = vis.ojoDir.dot(this.v.divideScalar(Math.max(dist, 1e-4)));
@@ -360,7 +462,8 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
         if (d.estado === 'morir') this.morir(vis);
       }
     }
-    for (const [id, vis] of this.visuales) {
+    for (const vis of this.visuales.values()) {
+      const id = vis.id;
       const visto = vis.marca === marca;
       if ((!vis.muerte && !visto) || (vis.muerte && this.tiempo - vis.muerte.t0 > this.cfg.duracionMuerte)) this.visuales.delete(id);
     }
@@ -379,7 +482,8 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
       semilla: (id * 7.31) % 97,
       raiz: { x: pos[0], y: pos[1], z: pos[2], yaw },
       aparte: [0, 0],
-      posPrev: null,
+      posPrev: [0, 0],
+      hayPrev: false,
       vel: [0, 0],
       velEscalar: 0,
       yawPrev: yaw,
@@ -400,9 +504,16 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
       sacEmpuje: Muelle.conFrecuencia(12, 0.5),
       piesPrev: [],
       apoyadosPrev: [],
+      ritmo: nuevoRitmo(id),
+      matrices: new Float32Array((this.jer?.partes.length ?? 0) * 16),
+      tinteObj: new THREE.Color(1, 1, 1),
+      enCuadro: false,
+      dist: 0,
+      puesto: 0,
     };
     const vis = this.nuevoVisual(base, d);
     this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, vis.tinte);
+    vis.tinteObj.copy(vis.tinte);
     this.visuales.set(id, vis);
     return vis;
   }
@@ -419,7 +530,7 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
     vis.aparte[1] = suavizar(vis.aparte[1], p[2] - d.pos[2], dt, 10);
     const x = d.pos[0] + vis.aparte[0], z = d.pos[2] + vis.aparte[1];
     const r = vis.raiz;
-    if (vis.posPrev && dt > 0) {
+    if (vis.hayPrev && dt > 0) {
       const vx = (x - vis.posPrev[0]) / dt, vz = (z - vis.posPrev[1]) / dt;
       if (Math.hypot(vx, vz) > 25) {
         r.x = x; r.z = z; r.y = d.pos[1];
@@ -429,7 +540,7 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
         vis.vel[1] = suavizar(vis.vel[1], vz, dt, 30);
       }
     }
-    vis.posPrev = [x, z];
+    vis.posPrev[0] = x; vis.posPrev[1] = z; vis.hayPrev = true;
     r.x = x; r.y = d.pos[1]; r.z = z;
     r.yaw += limitar(envolver(d.yaw - r.yaw) * (dt > 0 ? 1 - Math.exp(-14 * dt) : 1), -giroMax * dt, giroMax * dt);
     const v = Math.hypot(vis.vel[0], vis.vel[1]);
@@ -449,7 +560,8 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
     if (apoyado) {
       st.apoy++;
       const err = Math.hypot(pie.x - apoyo[0], pie.y - apoyo[1], pie.z - apoyo[2]);
-      if (err > st.err) { st.err = err; this.peor = `${vis.id}:${vis.estado}:pie${i}:v=${vis.velEscalar.toFixed(1)}:giro=${vis.giro.toFixed(1)}`; }
+      // (el texto del peor pie se compone solo cuando se pide, en `estadoBase`)
+      if (err > st.err) { st.err = err; const q = this.peorDatos; q.id = vis.id; q.estado = vis.estado; q.pie = i; q.v = vis.velEscalar; q.giro = vis.giro; this.hayPeor = true; }
       if (vis.apoyadosPrev[i]) st.desl = Math.max(st.desl, pie.distanceTo(vis.piesPrev[i]));
     }
     if (!vis.piesPrev[i]) vis.piesPrev[i] = new THREE.Vector3();
@@ -462,12 +574,6 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
     this.v.set(x, y, z).applyAxisAngle(Y, vis.raiz.yaw).multiplyScalar(this.cfg.escala);
     this.v.x += vis.raiz.x; this.v.y += vis.raiz.y; this.v.z += vis.raiz.z;
     this.efectos.chispas.rafaga(this.v, n, vel, vis.raiz.y);
-  }
-
-  /** Luz de la zona suavizada. */
-  protected luzZona(vis: V, dt: number): void {
-    this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, this.c);
-    vis.tinte.lerp(this.c, dt > 0 ? 1 - Math.exp(-12 * dt) : 1);
   }
 
   /** Ajuste fino del material (como el del reptador). */
@@ -502,7 +608,9 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
       llamadas: this.llamadas,
       deslizamiento: u.desl,
       errorPies: u.err,
-      peorPie: this.peor,
+      peorPie: this.hayPeor
+        ? `${this.peorDatos.id}:${this.peorDatos.estado}:pie${this.peorDatos.pie}:v=${this.peorDatos.v.toFixed(1)}:giro=${this.peorDatos.giro.toFixed(1)}`
+        : this.peor,
       apoyados: u.apoy,
       ms: u.ms,
       msMedia: u.msMedia,
@@ -512,6 +620,7 @@ export abstract class VistaDronesBase<V extends VisualBase, D extends DatosModel
       bytes: this.bytes,
       triangulos: tc,
       escala: this.cfg.escala,
+      carga: { ...this.carga },
     };
   }
 }

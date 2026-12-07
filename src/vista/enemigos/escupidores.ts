@@ -13,7 +13,7 @@ import { VistaDronesBase, type ConfigTipo, type EstadoTipo, type MedidasPies, ty
 import type { DatosEscupidor } from './datos';
 import type { EfectosDrones } from './efectos';
 import type { AngulosPatas } from './esqueleto';
-import { excursionMaxima, prepararPatas, resolverPata, type Pata, type V3 } from './ik';
+import { excursionMaxima, holgado, prepararPatas, resolverPata, type AngulosPata, type Pata, type V3 } from './ik';
 import type { Jerarquia } from './jerarquia';
 import { LOD_POR_DEFECTO } from './lod';
 import { Marcha } from './marcha';
@@ -101,8 +101,13 @@ export class VistaEscupidores extends VistaDronesBase<VisualEscupidor, DatosEscu
     super(vista, nivel, efectos, CONFIG);
   }
 
-  protected alCargar(datos: DatosEscupidor, _jer: Jerarquia): void {
+  protected alCargar(datos: DatosEscupidor, jer: Jerarquia): void {
     this.patas = prepararPatas(datos);
+    this.ix = {
+      torreta: jer.i('torreta'), canon: jer.i('canon'), deposito: jer.i('deposito'), liquido: jer.i('deposito_liquido'),
+      coxas: this.patas.map((pt) => ORDEN.indexOf(`pata${pt.indice}_coxa`)),
+      pies: this.patas.map((pt) => `pata${pt.indice}_pie`),
+    };
     const yCuerpo = datos.partes.cuerpo.pivote[1] - PLANTA;
     let sMin = Infinity;
     this.neutros = this.patas.map((pt, i) => {
@@ -201,8 +206,7 @@ export class VistaEscupidores extends VistaDronesBase<VisualEscupidor, DatosEscu
 
   protected override halosExtra(vis: VisualEscupidor): void {
     // farol ámbar del depósito: se ve por encima de todo, también de espaldas
-    const jer = this.jer!;
-    jer.punto('deposito_luz', this.mats, this.w);
+    this.puntoDron(vis, 'deposito_luz', this.w);
     const f = 0.05 * vis.emis.extra;
     this.efectos.halos.poner(this.w, 0.9 * f, 0.22 * f, 0.01 * f, 0.07 * ESCALA_ESCUPIDOR);
   }
@@ -213,7 +217,8 @@ export class VistaEscupidores extends VistaDronesBase<VisualEscupidor, DatosEscu
     const d = vis.dron;
     jer.reiniciar();
     vis.edad += dt;
-    const c = { x: 0, y: 0, z: 0, cabeceo: 0, alabeo: 0, guinada: 0 };
+    const c = this.c0;
+    c.x = c.y = c.z = c.cabeceo = c.alabeo = c.guinada = 0;
     let ojo = brilloOjo(t, vis.semilla);
     let test = testigo(t, vis.semilla, d?.estado === 'aturdido');
     let extra = 1.1 + 0.08 * Math.sin(t * 1.7 + vis.semilla);
@@ -323,15 +328,16 @@ export class VistaEscupidores extends VistaDronesBase<VisualEscupidor, DatosEscu
     const ng = suavizar(vis.torreta.guinada, gu, dt, 7);
     vis.torreta.guinada += limitar(envolver(ng - vis.torreta.guinada), -3 * dt, 3 * dt);
     vis.torreta.cabeceo = suavizar(vis.torreta.cabeceo, ca, dt, 9);
-    jer.rot[jer.i('torreta')].setFromAxisAngle(Y, vis.torreta.guinada);
-    const ic = jer.i('canon');
+    const ix = this.ix!;
+    jer.rot[ix.torreta].setFromAxisAngle(Y, vis.torreta.guinada);
+    const ic = ix.canon;
     jer.rot[ic].setFromAxisAngle(X, vis.torreta.cabeceo);
     // retroceso a lo largo del eje +z propio del cañón
     const re = retroceso(t - vis.tDisparo, this.retro.ida, this.retro.vuelta);
     jer.desp[ic].set(0, 0, this.retro.dist * re).applyQuaternion(jer.rot[ic]);
-    jer.esc[jer.i('deposito')].setScalar(escDeposito);
+    jer.esc[ix.deposito].setScalar(escDeposito);
     const ny = this.vaciado.vacio + (this.vaciado.lleno - this.vaciado.vacio) * vis.nivel;
-    jer.esc[jer.i('deposito_liquido')].set(1, ny, 1);
+    jer.esc[ix.liquido].set(1, ny, 1);
     extra *= 0.55 + 0.45 * vis.nivel;
 
     // Patas: IK hacia los pies de la marcha; al morir, los pies resbalan hacia fuera.
@@ -347,32 +353,35 @@ export class VistaEscupidores extends VistaDronesBase<VisualEscupidor, DatosEscu
         this.pie.set(pp[0], pp[1], pp[2]).applyMatrix4(this.mInv);
       }
       this.obj[0] = this.pie.x; this.obj[1] = this.pie.y; this.obj[2] = this.pie.z;
-      const a = resolverPata(pt, this.obj);
-      if (!vis.muerte && vis.marcha.pies[i].apoyado && (!a.alcanzado || !resolverPata(pt, this.obj, 4 * GRAD).alcanzado)) vis.marcha.pedirPaso(i);
+      const a = resolverPata(pt, this.obj, 0, this.angIk);
+      if (!vis.muerte && vis.marcha.pies[i].apoyado && (!a.alcanzado || !holgado(pt, a, 4 * GRAD))) vis.marcha.pedirPaso(i);
       const g = vis.ang[i];
       g.guinada = a.guinada; g.femur = a.femur; g.tibia = a.tibia;
-      const base = ORDEN.indexOf(`pata${pt.indice}_coxa`);
+      const base = ix.coxas[i];
       jer.rot[base].setFromAxisAngle(Y, g.guinada);
-      jer.rot[base + 1].setFromAxisAngle(this.w.set(...pt.eje), g.femur);
-      jer.rot[base + 2].setFromAxisAngle(this.w.set(...pt.eje), g.tibia);
+      jer.rot[base + 1].setFromAxisAngle(this.w.set(pt.eje[0], pt.eje[1], pt.eje[2]), g.femur);
+      jer.rot[base + 2].setFromAxisAngle(this.w, g.tibia);
     }
     jer.componer(this.mRaiz, this.mats);
 
     // Pies apoyados: no deben moverse.
     for (let i = 0; i < this.patas.length; i++) {
-      jer.punto(`pata${this.patas[i].indice}_pie`, this.mats, this.pie);
+      jer.punto(ix.pies[i], this.mats, this.pie);
       const ap = !vis.muerte && vis.marcha.pies[i].apoyado;
       this.medirPie(vis, i, this.pie, ap ? vis.marcha.pies[i].pos : null, st);
     }
     jer.punto('ojo', this.mats, vis.ojoPos);
-    vis.ojoDir.set(0, 0, -1).transformDirection(this.mats[jer.i('torreta')]);
+    vis.ojoDir.set(0, 0, -1).transformDirection(this.mats[ix.torreta]);
     jer.punto('boca', this.mats, vis.boca);
     vis.bocaDir.set(0, 0, -1).transformDirection(this.mats[ic]);
     vis.emis.ojo = ojo;
     vis.emis.testigo = test;
     vis.emis.extra = extra;
-    this.luzZona(vis, dt);
   }
+  private readonly c0 = { x: 0, y: 0, z: 0, cabeceo: 0, alabeo: 0, guinada: 0 };
+  private readonly angIk: AngulosPata = { guinada: 0, femur: 0, tibia: 0, alcanzado: true };
+  /** Índices de las partes y nombres de los pies (sin buscarlos en cada fotograma). */
+  private ix: { torreta: number; canon: number; deposito: number; liquido: number; coxas: number[]; pies: string[] } | null = null;
 
   estado(): EstadoEscupidores {
     const drones: EstadoEscupidores['drones'] = [];

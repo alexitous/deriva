@@ -29,6 +29,7 @@ export class EntornoDrones {
   private readonly irr: V3 = [0, 0, 0];
   private readonly cLocal = new THREE.Color();
   private tiempo = 0;
+  private emerg: DatosNivel['luces'][number] | null | undefined;
 
   /**
    * `altura`: altura sobre los pies a la que se mide la luz del dron (y la de referencia en el punto
@@ -56,12 +57,7 @@ export class EntornoDrones {
   private prepararLuz(): void {
     const n = this.vista.nivelCargado;
     this.nivelPreparado = n;
-    if (n) {
-      sondasRecortadas(this.nivel, import.meta.env.BASE_URL + 'nivel/', this.vista.gl).then((t) => {
-        this.recortadas = t;
-        this.aplicarCalidad(true);
-      }, (e) => console.error(`${this.nombre}: sin sondas recortadas`, e));
-    }
+    this.recortadasPedidas = false;
     this.luces = this.nivel.luces.filter((l) => l.tipo === 'techo').map((l) => ({ pos: l.pos, color: l.color }));
     this.cajas = n?.sondas.map((s) => s.caja) ?? [];
     this.zonaLuces = this.luces.map((l) => zonaDe(l.pos[0], l.pos[2], this.cajas));
@@ -75,10 +71,25 @@ export class EntornoDrones {
     });
   }
 
+  /**
+   * Sondas recortadas (prefiltrado con PMREM, caro): solo hacen falta con reflejos, así que en calidad
+   * baja no se generan; se piden la primera vez que la calidad las usa.
+   */
+  private pedirRecortadas(): void {
+    if (this.recortadasPedidas || !this.vista.nivelCargado) return;
+    this.recortadasPedidas = true;
+    sondasRecortadas(this.nivel, import.meta.env.BASE_URL + 'nivel/', this.vista.gl).then((t) => {
+      this.recortadas = t;
+      this.aplicarCalidad(true);
+    }, (e) => console.error(`${this.nombre}: sin sondas recortadas`, e));
+  }
+  private recortadasPedidas = false;
+
   /** Ajusta materiales a la calidad (solo si cambia, salvo `forzar`). */
   aplicarCalidad(forzar: boolean): void {
     if (!this.materiales.length) return;
     const bajo = this.vista.calidad() === 'bajo';
+    if (!bajo) this.pedirRecortadas();
     if (bajo === this.bajo && !forzar) return;
     this.bajo = bajo;
     this.ponerEntorno(!bajo ? this.mapaSonda(Math.max(0, this.sonda)) : null);
@@ -114,11 +125,12 @@ export class EntornoDrones {
     const sondas = this.vista.nivelCargado?.sondas ?? [];
     const p = cam.position;
     let mejor = -1, dMejor = Infinity;
-    sondas.forEach((s, i) => {
+    for (let i = 0; i < sondas.length; i++) {
+      const s = sondas[i];
       const dentro = p.x >= s.caja.min[0] && p.x <= s.caja.max[0] && p.z >= s.caja.min[2] && p.z <= s.caja.max[2];
       const d = (dentro ? 0 : 100) + Math.hypot(p.x - s.pos[0], p.z - s.pos[2]);
       if (d < dMejor) { dMejor = d; mejor = i; }
-    });
+    }
     if (mejor !== this.sonda) {
       this.sonda = mejor;
       if (!this.bajo && mejor >= 0) this.ponerEntorno(this.mapaSonda(mejor));
@@ -132,7 +144,7 @@ export class EntornoDrones {
       const r = irradiancia([x, y + this.altura, z], this.luces, this.cajas, this.factores, this.irr, this.zonaLuces);
       tinte(this.cLocal.setRGB(r[0], r[1], r[2]), this.refZonas[this.sonda], out, 0.12, 1.8);
     }
-    const emerg = this.nivel.luces.find((l) => l.tipo === 'emergencia');
+    const emerg = (this.emerg ??= this.nivel.luces.find((l) => l.tipo === 'emergencia') ?? null);
     if (emerg) {
       const d2 = (x - emerg.pos[0]) ** 2 + (y + this.altura - emerg.pos[1]) ** 2 + (z - emerg.pos[2]) ** 2;
       const k = d2 < 90 ? (0.35 * baliza(this.tiempo).pulso) / (1 + d2 * 0.12) * (1 - d2 / 90) : 0;
