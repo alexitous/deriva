@@ -1,7 +1,11 @@
 // Materiales del fusil: PBR con el atlas (color, normales, ORM, emisivo) y parches de shader para
 // - teñir la luz indirecta con la iluminación muestreada en la zona (`uTinte`),
 // - pulsar el emisivo (núcleo y ranuras) en cada disparo (`uPulso`),
-// - pintar el contador de munición sobre la pantalla trasera con un lienzo (`uContador`).
+// - pintar el contador de munición sobre la pantalla trasera con un lienzo (`uContador`),
+// - dos luces puntuales analíticas que solo ven el arma (no son luces de three, no cuentan entre
+//   las dinámicas de la escena ni cambian el programa): el relleno frío del render de referencia
+//   (`uRelleno*`) y el destello del fogonazo (`uFogonazo*`),
+// - la exposición propia de la pasada del arma (`uExposicion`, ver `arma.ts`).
 import * as THREE from 'three';
 import type { DatosFusil, TexturasFusil } from './datos';
 
@@ -14,8 +18,16 @@ export interface UniformesArma {
   uRect: { value: THREE.Vector4 };
   /** Radiancia del contador (con el parpadeo de poca munición ya aplicado). */
   uBrilloContador: { value: number };
-  /** Fuerza de los reflejos de la sonda (la sonda es de un solo punto y en el arma sobra brillo). */
+  /** Fuerza de los reflejos de la sonda (1 = la radiancia de la sonda tal cual). */
   uEspecular: { value: number };
+  /** Multiplica la radiancia de salida: exposición de la referencia / exposición de la vista. */
+  uExposicion: { value: number };
+  /** Relleno: posición en el espacio de la cámara del arma e intensidad RGB (candelas). */
+  uRellenoPos: { value: THREE.Vector3 };
+  uRelleno: { value: THREE.Color };
+  /** Fogonazo: posición (cámara del arma) e intensidad RGB (candelas; 0 apagado). */
+  uFogonazoPos: { value: THREE.Vector3 };
+  uFogonazo: { value: THREE.Color };
 }
 
 export function crearUniformes(datos: DatosFusil): UniformesArma {
@@ -26,7 +38,12 @@ export function crearUniformes(datos: DatosFusil): UniformesArma {
     uContador: { value: null },
     uRect: { value: new THREE.Vector4(uv.abajo_izq[0], uv.abajo_der[0], uv.abajo_izq[1], uv.arriba_izq[1]) },
     uBrilloContador: { value: 1 },
-    uEspecular: { value: 0.6 },
+    uEspecular: { value: 1 },
+    uExposicion: { value: 1 },
+    uRellenoPos: { value: new THREE.Vector3() },
+    uRelleno: { value: new THREE.Color(0, 0, 0) },
+    uFogonazoPos: { value: new THREE.Vector3() },
+    uFogonazo: { value: new THREE.Color(0, 0, 0) },
   };
 }
 
@@ -34,6 +51,8 @@ const PARS = /* glsl */ `
 uniform vec3 uTinte;
 uniform float uPulso;
 uniform float uEspecular;
+uniform float uExposicion;
+uniform vec3 uRellenoPos, uRelleno, uFogonazoPos, uFogonazo;
 #ifdef CONTADOR
 uniform sampler2D uContador;
 uniform vec4 uRect;
@@ -64,6 +83,28 @@ const TINTE = /* glsl */ `
 irradiance *= uTinte;
 iblIrradiance *= uTinte;
 radiance *= uTinte * uEspecular;
+// Luces puntuales propias del arma (atenuación 1/d², como las de three con decay 2).
+{
+  IncidentLight luzArma;
+  luzArma.visible = true;
+  vec3 dl = uRellenoPos - geometryPosition;
+  float d2 = max( dot( dl, dl ), 1e-4 );
+  luzArma.direction = dl * inversesqrt( d2 );
+  luzArma.color = uRelleno / d2;
+  RE_Direct( luzArma, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  if ( uFogonazo.g > 0.0 ) {
+    dl = uFogonazoPos - geometryPosition;
+    d2 = max( dot( dl, dl ), 4e-4 );
+    luzArma.direction = dl * inversesqrt( d2 );
+    luzArma.color = uFogonazo / d2;
+    RE_Direct( luzArma, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight );
+  }
+}
+`;
+
+const SALIDA = /* glsl */ `
+outgoingLight *= uExposicion;
+#include <opaque_fragment>
 `;
 
 function parchear(mat: THREE.MeshStandardMaterial, u: UniformesArma, contador: boolean, clave: string): void {
@@ -73,7 +114,8 @@ function parchear(mat: THREE.MeshStandardMaterial, u: UniformesArma, contador: b
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', '#include <common>\n' + PARS)
       .replace('#include <emissivemap_fragment>', EMISIVO)
-      .replace('#include <lights_fragment_maps>', TINTE);
+      .replace('#include <lights_fragment_maps>', TINTE)
+      .replace('#include <opaque_fragment>', SALIDA);
   };
   mat.customProgramCacheKey = () => clave;
 }
@@ -97,7 +139,7 @@ export function materialFusil(datos: DatosFusil, tex: TexturasFusil, u: Uniforme
     side: THREE.DoubleSide,
     fog: false,
   });
-  parchear(m, u, true, 'deriva-arma-fusil-1');
+  parchear(m, u, true, 'deriva-arma-fusil-2');
   return m;
 }
 
@@ -118,6 +160,6 @@ export function materialCristal(datos: DatosFusil, u: UniformesArma): THREE.Mesh
     side: THREE.FrontSide,
     fog: false,
   });
-  parchear(m, u, false, 'deriva-arma-cristal-1');
+  parchear(m, u, false, 'deriva-arma-cristal-2');
   return m;
 }

@@ -78,6 +78,8 @@ export class Fogonazo {
   cuenta = 0;
   private readonly uv: THREE.BufferAttribute;
   private readonly pos: THREE.BufferAttribute;
+  /** Color (radiancia) del fogonazo antes de la exposición de la pasada del arma. */
+  private static readonly COLOR = new THREE.Color(1.6, 2.0, 3.2);
 
   constructor(private readonly azar: Azar, private readonly escala = 1) {
     const g = new THREE.BufferGeometry();
@@ -92,7 +94,7 @@ export class Fogonazo {
     g.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0, -0.1), 0.4);
     const mat = new THREE.MeshBasicMaterial({
       map: crearAtlas(new Azar(0xb10e)),
-      color: new THREE.Color(1.6, 2.0, 3.2),
+      color: Fogonazo.COLOR.clone(),
       blending: THREE.AdditiveBlending,
       transparent: true,
       depthWrite: false,
@@ -146,6 +148,11 @@ export class Fogonazo {
   cuadro(): void {
     this.malla.visible = this.cuadros > 0;
     if (this.cuadros > 0) this.cuadros--;
+  }
+
+  /** Multiplicador de exposición de la pasada del arma (ver `arma.ts`). */
+  exposicion(k: number): void {
+    (this.malla.material as THREE.MeshBasicMaterial).color.copy(Fogonazo.COLOR).multiplyScalar(k);
   }
 
   apagar(): void {

@@ -487,6 +487,10 @@ check('arma: el contador muestra la munición del cargador', av.contador === Str
 check('arma: presupuesto con el arma (< 100 llamadas, < 300.000 triángulos)', av.st.drawCalls < 100 && av.st.triangulos < 300000,
   `total ${av.st.drawCalls} llamadas / ${av.st.triangulos} tri; arma ${av.llamadas} llamadas / ${av.triangulosDibujados} tri`);
 await shotArma('arma');
+// H1.9: la pasada del arma va con la exposición de su render de referencia (×1) y no con la del nivel
+// (×2), con el entorno de la referencia (sonda recortada, sin el HDR de las luminarias).
+check('arma: exposición propia de la referencia y entorno recortado', Math.abs(av.exposicion - 0.5) < 1e-6 && av.entornoReferencia,
+  `exposición ×${av.exposicion} entorno de referencia=${av.entornoReferencia}`);
 for (const [w, h] of [[1280, 720], [1600, 600], [1024, 768]]) {
   await arm.setViewportSize({ width: w, height: h });
   // el evento resize llega después: se espera a que el lienzo tenga el tamaño nuevo
@@ -620,14 +624,58 @@ rp = await RP(() => {
   return { n, pasos, st: lab.state(), r: lab.reptadores() };
 });
 check('reptador: 15 a la vez, todos dibujados', rp.n === 15 && rp.r.dibujados === 15, `aparecidos=${rp.n} dibujados=${rp.r.dibujados} en cuadro=${rp.r.enCuadro}`);
+// 23 partes del modelo completo (los 4 más cercanos) + 1 del simplificado (todos los demás) + sombras + halos.
 check('reptador: con 15 drones las llamadas de dibujo siguen < 100 (y los drones cuestan las mismas que con uno)',
-  rp.st.drawCalls < 100 && rp.r.llamadas <= 26, `calls=${rp.st.drawCalls} (reptadores ${rp.r.llamadas}) tris=${rp.st.triangulos}`);
+  rp.st.drawCalls < 100 && rp.r.llamadas <= 27, `calls=${rp.st.drawCalls} (reptadores ${rp.r.llamadas}) tris=${rp.st.triangulos} lod ${rp.r.lod.cerca}+${rp.r.lod.lejos}`);
 console.log(`     coste de animar 15 reptadores: ${rp.pasos.msMedia.toFixed(2)} ms/fotograma de media, ${rp.pasos.msMax.toFixed(1)} ms el peor`);
 // Umbral de 3 cm en el amontonamiento: en el fotograma de un golpe o una sacudida un pie delantero se queda
 // sin alcance un instante (medido: hasta 2,3 cm durante un fotograma) y da un paso. Con un dron solo (R2) sigue en 1 cm.
 check('reptador: los pies apoyados no patinan (< 3 cm entre fotogramas, 240 pasos con 15 drones)', rp.pasos.deslizamiento < 0.03 && rp.pasos.apoyadosMax > 30,
   `deslizamiento=${(rp.pasos.deslizamiento * 100).toFixed(2)} cm, pie-apoyo=${(rp.pasos.errorPies * 100).toFixed(2)} cm, apoyados ${rp.pasos.apoyadosMin}-${rp.pasos.apoyadosMax}`);
 check('reptador: luz roja compartida en calidad alta', rp.r.luzRoja.activa && rp.r.luzRoja.intensidad > 0 && rp.r.reflejos, `luz=${rp.r.luzRoja.intensidad.toFixed(2)}`);
+
+// R1b. LOD (H1.9): los 15 en cuadro, recién aparecidos en rejilla delante del jugador (de 4 a 10 m).
+// Modelo completo solo para los 4 más cercanos a menos de 5 m; el resto, el simplificado en una llamada.
+rp = await RP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.3, 0, 2.5); lab.look(0, -0.06); lab.step(1 / 60, 1);
+  for (let i = 0; i < 15; i++) {
+    const z = -1.5 - Math.floor(i / 5) * 2.6 - (i % 2) * 0.6;
+    const x = -2.6 + (i % 5) * 1.3;
+    lab.aparecer('reptador', x, 0, z);
+  }
+  lab.step(1 / 60, 1); lab.step(1 / 60, 1);
+  return { st: lab.state(), r: lab.reptadores(), a: lab.armaVista() };
+});
+const lod = rp.r.lod;
+check('reptador: LOD generado en la carga con la mitad de triángulos o menos', lod.listo && lod.triangulosSimple <= lod.triangulosCompleto / 2,
+  `${lod.triangulosCompleto} → ${lod.triangulosSimple} triángulos por dron`);
+check('reptador: con 15 en cuadro, modelo completo solo para los 4 más cercanos y el simplificado en una llamada',
+  rp.r.enCuadro === 15 && lod.cerca <= 4 && lod.cerca + lod.lejos === 15 && lod.llamadasSimple === 1,
+  `en cuadro=${rp.r.enCuadro} completos=${lod.cerca} simplificados=${lod.lejos}`);
+check('reptador: 15 drones en cuadro < 200.000 triángulos (todo el fotograma, arma incluida) y < 100 llamadas',
+  rp.st.triangulos < 200000 && rp.st.drawCalls < 100, `tris=${rp.st.triangulos} (drones ${rp.r.triangulosDibujados}) calls=${rp.st.drawCalls} (reptadores ${rp.r.llamadas})`);
+await shotRep('dron_lod');
+
+// R1c. Luces dinámicas: nunca más de 3. Linterna + baliza + la compartida (ojo del dron más cercano);
+// al disparar, el fogonazo se queda la compartida y el ojo la pierde en ese fotograma.
+rp = await RP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0, 0, -3.5); lab.look(0, -0.3); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0.2, 0, -6); lab.step(1 / 60, 1); lab.pasosReptadores(60); lab.step(1 / 60, 1);
+  const antes = { a: lab.armaVista(), r: lab.reptadores() };
+  lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false);
+  const disparo = { a: lab.armaVista(), r: lab.reptadores() };
+  let peor = 0;
+  for (let i = 0; i < 12; i++) { lab.disparar(i % 3 === 0); lab.step(1 / 60, 1); peor = Math.max(peor, lab.armaVista().luces.activas); }
+  lab.disparar(false);
+  return { antes, disparo, peor };
+});
+check('luces: con linterna y el dron cerca, 3 luces dinámicas activas (linterna, baliza y el ojo en la compartida)',
+  rp.antes.a.luces.presentes <= 3 && rp.antes.a.luces.activas <= 3 && rp.antes.r.luzRoja.intensidad > 0, `${rp.antes.a.luces.activas}/${rp.antes.a.luces.presentes}: ${rp.antes.a.luces.nombres.join(', ')}`);
+check('luces: al disparar con linterna y dron, nunca más de 3 activas (el fogonazo toma la compartida)',
+  rp.disparo.a.luces.activas <= 3 && rp.disparo.a.luces.presentes <= 3 && rp.disparo.a.luzFogonazo > 0 && rp.disparo.r.luzRoja.intensidad === 0 && rp.peor <= 3,
+  `activas=${rp.disparo.a.luces.activas} (peor ${rp.peor}) fogonazo=${rp.disparo.a.luzFogonazo.toFixed(1)} ojo=${rp.disparo.r.luzRoja.intensidad}`);
 
 // R2. Uno solo corriendo por el pasillo: la cadencia sigue a la velocidad y los pies no patinan.
 rp = await RP(() => {

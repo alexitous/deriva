@@ -2,6 +2,13 @@
 // con su campo de visión fijo, encuadrado como el render de referencia de Blender, iluminado con
 // la sonda más cercana teñida por la luz de la zona, y animado por código (balanceo, retraso al
 // girar, saltos, carrera, pared, retroceso, fogonazo, recarga, cambio de arma y contador).
+//
+// Exposición: la pasada del arma reproduce su render de referencia (`tools/armas/fusil.py`, con
+// exposición 0 → ×1, el entorno de la sonda y un relleno de área frío). La vista aplica a todo la
+// exposición del nivel (×2, la de los renders del nivel): sin compensarla el arma recibía esa
+// exposición encima de la luz con la que se ajustó y se veía gris lavado. `uExposicion` deja la
+// pasada del arma en la exposición de su referencia, y el relleno de la referencia se añade como
+// luz analítica (solo ve el arma; no es una luz de three).
 // La pistola y la escopeta aún no tienen modelo: con ellas se muestra el mismo fusil.
 
 import * as THREE from 'three';
@@ -20,6 +27,8 @@ import { poseBase, proyeccion } from './arma/encuadre';
 import { Fogonazo } from './arma/fogonazo';
 import { LuzLocal, tinte, type MuestraLuz } from './arma/luz';
 import { crearUniformes, materialCristal, materialFusil, type UniformesArma } from './arma/material';
+import { contarLuces, luzCompartida, type LuzCompartida } from './arma/luzCompartida';
+import { sondasRecortadas } from './arma/sondasRecortadas';
 import { envolver, limitar, Muelle, suavizar } from './arma/muelle';
 
 /** Lo que el arma necesita saber del jugador (lo cumple `jugador/jugador.ts`). */
@@ -51,6 +60,12 @@ export interface EstadoArmaVista {
   /** Intensidad de la luz del fogonazo en la escena (0 apagada o sin ella por calidad). */
   luzFogonazo: number;
   luzFogonazoActiva: boolean;
+  /** Luces puntuales de la escena y del arma: presentes y activas ahora (presupuesto: 3). */
+  luces: { presentes: number; activas: number; nombres: string[] };
+  /** Multiplicador de exposición de la pasada del arma (exposición de la referencia / de la vista). */
+  exposicion: number;
+  /** Si los reflejos vienen del entorno de la referencia (sonda recortada) y no del HDR del nivel. */
+  entornoReferencia: boolean;
   /** Distancia del cargador a su sitio, m, y si se ve. */
   cargador: number;
   cargadorVisible: boolean;
@@ -86,7 +101,17 @@ const BAJAR = 0.012;
 const EMISIVO_BASE = 1.0;
 /** Luz del fogonazo en la escena (candelas, alcance) y sobre el propio arma. */
 const LUZ_ESCENA = 35;
-const LUZ_ARMA = 4;
+const ALCANCE_ESCENA = 8;
+const LUZ_ARMA = 6;
+/** Exposición del render de referencia del arma (`DERIVA_EXPOSICION` = 0 en `fusil.py` → 2⁰). */
+const EXPOSICION_REF = 1;
+/**
+ * Relleno del render de referencia: área de 10 W a (−0,5, −0,3, 0,6) en coordenadas de construcción
+ * de Blender, apuntando al arma. Menos el punto `mano` y en ejes del juego (x, z, −y), como `OJO_REF`.
+ * Intensidad hacia el arma de un emisor de área lambertiano: P / π (W/sr), con su color.
+ */
+const RELLENO_POS = new THREE.Vector3(-0.5, 0.61275, 0.2745);
+const RELLENO = new THREE.Color(0.8, 0.88, 1.0).multiplyScalar(10 / Math.PI);
 const DURACION_LUZ = 0.06;
 const COLOR_FOGONAZO = new THREE.Color(0.2, 0.45, 1.0);
 /** Por debajo de este escalón la calidad es baja: sin luz de fogonazo ni reflejos por sonda. */
@@ -119,8 +144,11 @@ export class VistaArma {
 
   private contador: Contador | null = null;
   private fogonazo: Fogonazo | null = null;
-  private readonly luzArma = new THREE.PointLight(COLOR_FOGONAZO, 0, 2, 2);
-  private readonly luzEscena = new THREE.PointLight(COLOR_FOGONAZO, 0, 8, 2);
+  /** Luz puntual de la escena que el fogonazo comparte con el ojo del dron más cercano. */
+  private readonly compartida: LuzCompartida;
+  private luzFogonazo = 0;
+  /** Relleno en el espacio de la cámara del arma (fijo respecto a la pose de reposo). */
+  private readonly rellenoCam = new THREE.Vector3();
   private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1);
   private luz: LuzLocal | null = null;
   private refSondas: MuestraLuz[] = [];
@@ -175,12 +203,11 @@ export class VistaArma {
     this.escena.name = 'arma';
     this.soporte.add(this.anim);
     this.anim.add(this.modelo);
-    this.escena.add(this.soporte, this.luzArma, this.hemi);
+    this.escena.add(this.soporte, this.hemi);
     this.camara.matrixAutoUpdate = true;
-    this.luzEscena.name = 'luz_fogonazo';
-    this.luzArma.name = 'luz_fogonazo_arma';
     this.rayoPared.far = 2;
-    vista.anadir(this.luzEscena);
+    // (se crea aquí, antes de registrar el `actualizar` del arma: su gancho de inicio va primero)
+    this.compartida = luzCompartida(vista);
   }
 
   /** Descarga el modelo y sus texturas (`base` = carpeta `armas/`). No lanza: anota el error. */
@@ -243,6 +270,7 @@ export class VistaArma {
     else this.modelo.add(this.fogonazo.malla);
 
     const base = poseBase(ALEJAR, BAJAR);
+    this.rellenoCam.copy(RELLENO_POS).applyMatrix4(base);
     const esc = new THREE.Vector3();
     base.decompose(this.mano, this.modelo.quaternion, esc);
     this.alcanceBoca = -new THREE.Vector3(...datos.puntos.boca).applyMatrix4(base).z;
@@ -252,10 +280,24 @@ export class VistaArma {
   }
 
   private mallasNivel: THREE.Object3D[] = [];
+  /** Nivel para el que se preparó la luz (el arma puede cargar antes que el nivel). */
+  private nivelPreparado: unknown = null;
+  /** Entorno de la referencia por sonda (ver `sondasRecortadas`); vacío hasta que se genera. */
+  private recortadas: (THREE.Texture | null)[] = [];
+
+  /** Mapa de reflejos de la sonda `i`: el recortado de la referencia, o el del nivel mientras tanto. */
+  private mapaSonda(i: number): THREE.Texture | null {
+    return this.recortadas[i] ?? this.vista.nivelCargado?.sondas[i]?.mapa ?? null;
+  }
 
   private prepararLuz(): void {
     const n = this.vista.nivelCargado;
-    if (!n) return;
+    if (!n || n === this.nivelPreparado) return;
+    this.nivelPreparado = n;
+    sondasRecortadas(this.nivel, import.meta.env.BASE_URL + 'nivel/', this.vista.gl).then((t) => {
+      this.recortadas = t;
+      this.aplicarCalidad(true);
+    }, (e) => console.error('Arma: sin sondas recortadas', e));
     n.grupo.updateMatrixWorld(true);
     // Copias solo para los rayos: misma geometría y posición, material de doble cara (el GLB trae
     // nodos con escala negativa y el rayo de three no invierte el sentido de las caras en ese caso).
@@ -288,8 +330,7 @@ export class VistaArma {
     if (bajo === this.bajo && !forzar) return;
     const cambia = this.bajo !== null && bajo !== this.bajo;
     this.bajo = bajo;
-    const sondas = this.vista.nivelCargado?.sondas ?? [];
-    const mapa = !bajo ? sondas[Math.max(0, this.sonda)]?.mapa ?? null : null;
+    const mapa = !bajo ? this.mapaSonda(Math.max(0, this.sonda)) : null;
     for (const m of this.materiales) {
       m.envMap = mapa;
       m.needsUpdate = true;
@@ -297,8 +338,7 @@ export class VistaArma {
     // Sin reflejos el metal se vería negro: en bajo se aclara con menos metal.
     if (this.materiales[0]) this.materiales[0].metalness = bajo ? 0.45 : 1;
     this.hemi.visible = bajo || !mapa;
-    this.luzArma.visible = !bajo;
-    this.luzEscena.visible = !bajo;
+    this.compartida.habilitar(!bajo);
     if (cambia) this.vista.precompilar();
   }
 
@@ -384,6 +424,10 @@ export class VistaArma {
       const a = this.partida?.arsenal.actual;
       if (a && a.estado !== 'cambiando') this.cambio = null;
       else this.cambio.t0 = tiempo;
+    }
+    if (this.vista.nivelCargado !== this.nivelPreparado) {
+      this.prepararLuz();
+      this.aplicarCalidad(true);
     }
     this.aplicarCalidad(false);
 
@@ -564,11 +608,18 @@ export class VistaArma {
     const k = this.tDisparo >= 0 ? limitar(1 - (this.tiempo - this.tDisparo) / DURACION_LUZ, 0, 1) : 0;
     if (this.bocaNodo) this.bocaNodo.getWorldPosition(this.v);
     else this.v.set(0, 0, -0.6).applyQuaternion(cam.quaternion);
-    // En el arma, la luz justo delante de la boca; en la escena, en la boca real (ojos + desfase).
-    this.luzArma.position.copy(this.v);
-    this.luzArma.intensity = LUZ_ARMA * k;
-    this.luzEscena.position.copy(this.v).add(cam.position);
-    this.luzEscena.intensity = LUZ_ESCENA * k;
+    // En el arma, una luz analítica justo en la boca (espacio de su cámara); en la escena, la luz
+    // compartida en la boca real (ojos + desfase).
+    const u = this.uniformes!;
+    const activa = !this.bajo && k > 0;
+    u.uFogonazoPos.value.copy(this.v).applyMatrix4(this.camara.matrixWorldInverse);
+    u.uFogonazo.value.copy(COLOR_FOGONAZO).multiplyScalar(activa ? LUZ_ARMA * k : 0);
+    this.v.add(cam.position);
+    this.luzFogonazo = this.compartida.pedir('fogonazo', this.v, COLOR_FOGONAZO, activa ? LUZ_ESCENA * k : 0, ALCANCE_ESCENA) ? LUZ_ESCENA * k : 0;
+    // Exposición propia de la pasada (también el fogonazo, que no pasa por el material del arma).
+    const e = EXPOSICION_REF / Math.max(1e-3, this.vista.exposicion);
+    u.uExposicion.value = e;
+    this.fogonazo?.exposicion(e);
   }
 
   private iluminar(dt: number, cam: THREE.PerspectiveCamera): void {
@@ -584,7 +635,7 @@ export class VistaArma {
     });
     if (mejor !== this.sonda) {
       this.sonda = mejor;
-      if (!this.bajo && mejor >= 0) for (const m of this.materiales) m.envMap = sondas[mejor].mapa;
+      if (!this.bajo && mejor >= 0) for (const m of this.materiales) m.envMap = this.mapaSonda(mejor);
     }
     const f = dt > 0 ? 1 - Math.exp(-6 * dt) : 1;
     if (this.luz && mejor >= 0 && this.refSondas[mejor]) {
@@ -608,7 +659,17 @@ export class VistaArma {
     }
     if (this.bajo) u.uTinte.value.setRGB(1, 1, 1);
     else u.uTinte.value.lerp(this.tinteObjetivo, f);
+    // El relleno de la referencia sigue la luz de la zona (en la penumbra no hay de dónde salga).
+    u.uRellenoPos.value.copy(this.rellenoCam);
+    u.uRelleno.value.copy(RELLENO).multiply(this.bajo ? this.hemiTinte() : u.uTinte.value);
   }
+
+  /** Tinte equivalente en calidad baja (sin muestreo por sonda): el brillo de la luz hemisférica. */
+  private hemiTinte(): THREE.Color {
+    const l = (0.2126 * this.hemi.color.r + 0.7152 * this.hemi.color.g + 0.0722 * this.hemi.color.b) / Math.PI;
+    return this.tmpColor.setRGB(1, 1, 1).multiplyScalar(limitar(l / 0.25, 0.1, 1.5));
+  }
+  private readonly tmpColor = new THREE.Color();
 
   /**
    * Boca del arma en el mundo vista desde la cámara principal (`out`): el punto de la escena que cae
@@ -664,8 +725,11 @@ export class VistaArma {
       },
       fogonazo: !!this.fogonazo?.malla.visible,
       fogonazos: this.fogonazo?.cuenta ?? 0,
-      luzFogonazo: this.luzEscena.visible ? this.luzEscena.intensity : 0,
-      luzFogonazoActiva: this.luzEscena.visible,
+      luzFogonazo: this.luzFogonazo,
+      luzFogonazoActiva: this.compartida.disponible,
+      luces: contarLuces(this.compartida.luz.parent, this.escena),
+      exposicion: u?.uExposicion.value ?? 1,
+      entornoReferencia: !!this.materiales[0]?.envMap && this.recortadas.includes(this.materiales[0].envMap),
       cargador: this.ultimo.cargador,
       cargadorVisible: this.ultimo.cargadorVisible,
       palanca: this.ultimo.palanca,
