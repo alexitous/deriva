@@ -727,6 +727,84 @@ check('reptador: en calidad baja sin luz roja ni reflejos; en alta con ellos', !
 check('reptador: sin errores de consola', errores.length === errRep, errores.slice(errRep).join(' | '));
 await rep.close();
 
+// ───────────────────────── Render del nivel (H0.8) ─────────────────────────
+// Datos nuevos del nivel: cuatro sondas (HDR en alta, .webp en baja), lightmap de la luminaria
+// averiada, suciedad, un solo programa para todo el nivel y presupuesto en cada calidad.
+const errRender = errores.length;
+const rn = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+rn.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`render ${m.type()}: ${m.text()}`); });
+rn.on('pageerror', (e) => errores.push('render ' + String(e)));
+rn.on('requestfailed', (r) => errores.push('render petición fallida: ' + r.url()));
+await rn.goto(URL0 + '?capture&shot&fov=75', { waitUntil: 'commit', timeout: 90000 });
+await rn.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+const shotRn = (nombre) => rn.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000 });
+let rv = await rn.evaluate(() => lab.nivel());
+const nSondas = nivel.sondas?.length ?? 0;
+check('render: las cuatro sondas cargan (HDR en calidad alta) y el sombreador las usa todas',
+  rv.sondas === nSondas && nSondas === 4 && rv.sondasHdr === 4 && rv.sondasSombreador === 4,
+  `sondas=${rv.sondas} hdr=${rv.sondasHdr} sombreador=${rv.sondasSombreador} descarga=${(rv.bytesSondas / 1e6).toFixed(2)} MB`);
+check('render: lightmap de la averiada y suciedad cargados', rv.lightmapAveriada && rv.suciedad);
+check('render: un solo programa para todos los materiales del nivel', rv.programas === 1, `programas=${rv.programas}`);
+check('render: variante alta con paralaje y suciedad sobre los reflejos', rv.variante.paralaje && rv.variante.sucReflejos,
+  `lecturas de textura por píxel ${rv.lecturas[0]} (peor ${rv.lecturas[1]})`);
+const tamano = (d) => fs.readdirSync(d).reduce((t, f) => { const q = path.join(d, f), st = fs.statSync(q); return t + (st.isDirectory() ? tamano(q) : st.size); }, 0);
+const descarga = tamano(ROOT);
+check('render: la descarga total (dist/, con los .hdr) sigue por debajo de 25 MB', descarga < 25e6, `${(descarga / 1e6).toFixed(2)} MB`);
+
+await rn.waitForFunction('lab.armaVista().cargado || lab.armaVista().error', null, { timeout: 120000 });
+// La luminaria averiada ilumina de verdad su zona: brillo medio de la zona (suelo y paredes del
+// pasillo alrededor de z = -6) con la luminaria encendida y apagada.
+const brilloZona = (on) => rn.evaluate((on) => {
+  lab.ajuste('averiada', on);
+  lab.teleport(0.3, 0, -3.6); lab.look(0, -0.15);
+  lab.step(1 / 60, 1);
+  const c = document.getElementById('lienzo');
+  const o = new OffscreenCanvas(c.width, c.height);
+  const ctx = o.getContext('2d');
+  ctx.drawImage(c, 0, 0);
+  // mitad izquierda (el arma queda a la derecha): suelo y pared del pasillo alrededor de z = -6
+  const x0 = Math.round(c.width * 0.08), x1 = Math.round(c.width * 0.45), y0 = Math.round(c.height * 0.35), y1 = Math.round(c.height * 0.85);
+  const d = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+  let s = 0;
+  for (let i = 0; i < d.length; i += 4) s += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+  return s / (d.length / 4);
+}, on);
+const zonaOn = await brilloZona(1);
+await shotRn('averiada_encendida');
+const zonaOff = await brilloZona(0);
+await shotRn('averiada_apagada');
+check('render: la luminaria averiada cambia el brillo de su zona', zonaOff < zonaOn * 0.8 && zonaOn > 20, `encendida ${zonaOn.toFixed(1)}, apagada ${zonaOff.toFixed(1)}`);
+const mitad = await brilloZona(0.5);
+check('render: con parpadeo intermedio el brillo queda entre los dos', mitad > zonaOff && mitad < zonaOn, `${mitad.toFixed(1)}`);
+await rn.evaluate(() => lab.ajuste('averiada', -1));
+
+// Presupuesto en cada calidad desde las cámaras de referencia, con linterna (la variante baja
+// recompila el programa del nivel).
+for (const cal of ['alto', 'medio', 'bajo']) {
+  let peorCal = { drawCalls: 0, triangulos: 0 };
+  for (const cam of Object.values(CAMARAS)) {
+    const st = await rn.evaluate(([c, cal]) => { lab.calidad(cal); lab.linterna(true); lab.teleport(...c.pie); lab.look(c.yaw, c.pitch); lab.step(1 / 60, 1); return lab.state(); }, [apuntar(cam), cal]);
+    if (st.drawCalls > peorCal.drawCalls) peorCal = st;
+  }
+  rv = await rn.evaluate(() => lab.nivel());
+  check(`render: presupuesto en calidad ${cal} (< 100 llamadas, < 300.000 triángulos)`, peorCal.drawCalls > 0 && peorCal.drawCalls < 100 && peorCal.triangulos < 300000,
+    `calls=${peorCal.drawCalls} (escena ${peorCal.drawCallsEscena}) tris=${peorCal.triangulos} programas=${rv.programas} paralaje=${rv.variante.paralaje}`);
+}
+check('render: en calidad baja sin paralaje ni suciedad sobre los reflejos y con un solo programa', !rv.variante.paralaje && !rv.variante.sucReflejos && rv.programas === 1);
+await rn.evaluate(() => { lab.linterna(false); lab.calidad('alto'); lab.step(1 / 60, 1); });
+await rn.close();
+// En calidad baja se cargan los .webp de las cuatro sondas.
+const rb = await browser.newPage({ viewport: { width: 640, height: 360 } });
+rb.on('pageerror', (e) => errores.push('render bajo ' + String(e)));
+rb.on('console', (m) => { if (m.type() === 'error') errores.push(`render bajo ${m.type()}: ${m.text()}`); });
+await rb.goto(URL0 + '?capture&shot&calidad=bajo', { waitUntil: 'commit', timeout: 90000 });
+await rb.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+rv = await rb.evaluate(() => { lab.step(1 / 60, 1); return lab.nivel(); });
+check('render: en calidad baja las cuatro sondas llegan como .webp', rv.sondas === 4 && rv.sondasHdr === 0 && !rv.variante.paralaje,
+  `sondas=${rv.sondas} hdr=${rv.sondasHdr} descarga=${(rv.bytesSondas / 1e6).toFixed(2)} MB`);
+await rb.close();
+check('render: sin errores de consola', errores.length === errRender, errores.slice(errRender).join(' | '));
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');
