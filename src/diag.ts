@@ -147,6 +147,17 @@ export function diagnostico(d: Deps): void {
         lineas.push('');
         lineas.push(`automático desde alto: ${auto.cambios.join(' ').slice(0, 56) || 'sin cambios'}`);
         lineas.push(`  acaba en el escalón ${d.vista.escalon} (${d.vista.calidad()}), búfer ${tamBufer()}`);
+        try {
+          // reparto de CPU del juego (media de los últimos 60 fotogramas, con los 12 drones) y pasos de carga
+          const pf = lab.perfil();
+          const top = Object.entries(pf.ms as Record<string, number>).sort((x, y) => y[1] - x[1]).slice(0, 12);
+          lineas.push('', 'CPU por bloque (ms): ' + top.map(([k, x]) => `${k} ${x.toFixed(2)}`).join(' · '));
+          const suma = (o: Record<string, number>) => Object.values(o).reduce((x, y) => x + y, 0);
+          const c = pf.carga;
+          lineas.push(`Carga (ms): arma ${suma(c.arma).toFixed(0)} · reptador ${suma(c.reptador).toFixed(0)} · escupidor ${suma(c.escupidor).toFixed(0)}`
+            + ` · coloso ${suma(c.coloso).toFixed(0)} · sondas arma ${c.sondas.ms.map((x: number) => x.toFixed(0)).join('/')}${c.sondas.reserva ? ' (reserva)' : ''}`);
+          lineas.push('Arma: ' + Object.entries(c.arma as Record<string, number>).map(([k, x]) => `${k} ${x.toFixed(0)}`).join(' · '));
+        } catch (e) { lineas.push('perfil: error ' + String(e).slice(0, 80)); }
         d.vista.fija = true;
         fin();
         return;
@@ -179,16 +190,17 @@ export function diagnostico(d: Deps): void {
     pintar(i < fases.length ? `\nMidiendo ${i + 1}/${fases.length}: ${fases[i].nombre}… (no toques la pantalla)` : '');
     requestAnimationFrame(marco);
   };
-  // Espera a que el arma y los drones hayan cargado (como mucho 20 s) para medir lo que se juega.
+  // Espera a que el arma y los drones hayan cargado (como mucho 40 s) para medir lo que se juega.
   const inicio = performance.now();
   const esperar = () => {
     const listo = lab.armaVista().cargado && lab.reptadores().cargado && lab.escupidores().cargado && lab.colosos().cargado;
-    if (!listo && performance.now() - inicio < 20000) { pintar('\nCargando modelos…'); setTimeout(esperar, 250); return; }
+    if (!listo && performance.now() - inicio < 40000) { pintar('\nCargando modelos…'); setTimeout(esperar, 250); return; }
     if (!listo) {
       const est = (n: string, e: any) => `${n}: ${e.cargado ? 'ok' : 'NO'}${e.error ? ' (' + String(e.error).slice(0, 90) + ')' : ''}`;
-      lineas.push('AVISO: algún modelo no cargó en 20 s → ' + [est('arma', lab.armaVista()), est('reptador', lab.reptadores()),
+      lineas.push('AVISO: algún modelo no cargó en 40 s → ' + [est('arma', lab.armaVista()), est('reptador', lab.reptadores()),
         est('escupidor', lab.escupidores()), est('coloso', lab.colosos())].join(' · '));
     }
+    lineas.unshift(`Modelos listos a los ${((performance.now() - inicio) / 1000).toFixed(1)} s de abrir el diagnóstico`);
     superpuesta = v.superpuesta; // el arma se engancha al terminar de cargar
     t0 = performance.now();
     siguiente();
