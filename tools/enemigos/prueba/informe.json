@@ -1,0 +1,60 @@
+{
+ "calidad": "final",
+ "segundos": 4435,
+ "tiempos": {
+  "geometria": 4,
+  "uv": 10,
+  "horneado": 2858,
+  "texturas": 2877,
+  "glb": 2882,
+  "renders_estudio": 4265,
+  "renders_pasillo": 4435
+ },
+ "triangulos": {
+  "cuerpo": 5576,
+  "cabeza": 1780,
+  "brazo_i": 952,
+  "brazo_d": 1160,
+  "testigo": 92,
+  "pata0_coxa": 356,
+  "pata0_femur": 400,
+  "pata0_tibia": 494,
+  "pata1_coxa": 356,
+  "pata1_femur": 400,
+  "pata1_tibia": 494,
+  "pata2_coxa": 356,
+  "pata2_femur": 400,
+  "pata2_tibia": 494,
+  "pata3_coxa": 356,
+  "pata3_femur": 400,
+  "pata3_tibia": 494,
+  "pata4_coxa": 356,
+  "pata4_femur": 432,
+  "pata4_tibia": 494,
+  "pata5_coxa": 356,
+  "pata5_femur": 432,
+  "pata5_tibia": 494,
+  "total": 17124
+ },
+ "texturas_bytes": {
+  "reptador_col.webp": 455548,
+  "reptador_emi.webp": 5266,
+  "reptador_nor.webp": 131848,
+  "reptador_orm.webp": 242278
+ },
+ "texturas_total": 834940,
+ "glb_bytes": 1190336,
+ "ocupacion_uv": 0.413,
+ "texeles_mm_visibles": 1.05,
+ "dimensiones": {
+  "largo": 0.545,
+  "ancho": 0.602,
+  "alto": 0.436,
+  "radio_planta": 0.346,
+  "radio_simulacion": 0.3,
+  "altura_simulacion": 0.45
+ },
+ "radio_cuerpo_cabeza_brazos": 0.295,
+ "mallas": 23,
+ "errores": []
+}
