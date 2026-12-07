@@ -1,0 +1,909 @@
+{
+  "version": 1,
+  "nombre": "Coloso KM-C2",
+  "modelo": "coloso.glb",
+  "notas": "Metros a escala real. Ejes del juego: mira hacia -z, arriba +y, origen en el suelo bajo el centro del cuerpo. Cada parte es un nodo del GLB con su origen en la articulación y sin rotación en reposo, así que los ejes de giro valen igual en el espacio local del nodo (quaternion.setFromAxisAngle(eje, ángulo)). Ángulo positivo según la regla de la mano derecha: sobre +x, positivo = la punta del segmento gira hacia delante y arriba. Brazos y piernas son cadenas planas: cada una vive en un plano x = cte y todas sus bisagras son paralelas a x (IK de dos huesos en el plano yz). angulos_reposo_grados: ángulo de cada segmento desde la vertical hacia abajo, positivo hacia delante (-z). Pivotes relativos al padre; *_modelo, brazos, piernas y puntos están en el espacio del nodo raíz. Material único \"coloso\" (flipY = false, UV0): orm = R oclusión, G rugosidad, B metal; normales OpenGL con tangentes en el GLB; emisivo en sRGB, emisión lineal = textura × intensidad_emisiva.",
+  "dimensiones": {
+    "largo": 1.255,
+    "ancho": 1.538,
+    "alto": 2.16,
+    "radio_planta": 1.057,
+    "radio_simulacion": 0.75,
+    "altura_simulacion": 2.2
+  },
+  "caja": {
+    "min": [
+      -0.764,
+      0.0,
+      -0.7553
+    ],
+    "max": [
+      0.7736,
+      2.16,
+      0.5
+    ]
+  },
+  "triangulos": {
+    "torso": 7200,
+    "cabeza": 1848,
+    "nucleo": 716,
+    "testigo": 92,
+    "brazo_i_hombro": 1432,
+    "brazo_i_antebrazo": 888,
+    "brazo_i_maza": 1240,
+    "brazo_d_hombro": 1432,
+    "brazo_d_antebrazo": 828,
+    "brazo_d_pinza": 1380,
+    "pierna_i_muslo": 820,
+    "pierna_i_tibia": 1128,
+    "pierna_i_pie": 1416,
+    "pierna_d_muslo": 820,
+    "pierna_d_tibia": 1128,
+    "pierna_d_pie": 1416,
+    "total": 23784
+  },
+  "mallas": 16,
+  "partes": {
+    "torso": {
+      "nodo": "torso",
+      "padre": "coloso",
+      "pivote": [
+        0.0,
+        1.02,
+        -0.0
+      ],
+      "pivote_modelo": [
+        0.0,
+        1.02,
+        -0.0
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ],
+        "cabeceo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -35,
+          35
+        ],
+        "cabeceo": [
+          -10,
+          20
+        ]
+      },
+      "nota": "pelvis y pecho en una pieza; piernas, brazos, cabeza, núcleo y testigo cuelgan de él. Para girar la cintura sin mover las caderas, girar el torso y contrarrestar en los muslos. cabeceo positivo = se echa hacia atrás"
+    },
+    "cabeza": {
+      "nodo": "cabeza",
+      "padre": "torso",
+      "pivote": [
+        0.0,
+        0.78,
+        -0.2
+      ],
+      "pivote_modelo": [
+        0.0,
+        1.8,
+        -0.2
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ],
+        "cabeceo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -45,
+          45
+        ],
+        "cabeceo": [
+          -20,
+          15
+        ]
+      },
+      "nota": "hundida entre los hombros: más allá del rango choca con las chapas del pecho"
+    },
+    "nucleo": {
+      "nodo": "nucleo",
+      "padre": "torso",
+      "pivote": [
+        0.0,
+        0.48,
+        0.33
+      ],
+      "pivote_modelo": [
+        0.0,
+        1.5,
+        0.33
+      ],
+      "nota": "punto débil. Malla propia para cambiarle el color: clonar el material para este nodo y multiplicar emissive (azul-blanco en la textura) por un naranja con poca vida; también puede pulsar"
+    },
+    "testigo": {
+      "nodo": "testigo",
+      "padre": "torso",
+      "pivote": [
+        0.13,
+        0.955,
+        0.33
+      ],
+      "pivote_modelo": [
+        0.13,
+        1.975,
+        0.33
+      ],
+      "nota": "domo ámbar; el juego lo hace parpadear modulando la intensidad emisiva de este nodo"
+    },
+    "brazo_i_hombro": {
+      "nodo": "brazo_i_hombro",
+      "padre": "torso",
+      "pivote": [
+        -0.56,
+        0.7,
+        -0.02
+      ],
+      "pivote_modelo": [
+        -0.56,
+        1.72,
+        -0.02
+      ],
+      "ejes": {
+        "elevacion": [
+          1,
+          0,
+          0
+        ],
+        "abertura": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rango_grados": {
+        "elevacion": [
+          -45,
+          130
+        ],
+        "abertura": [
+          -35,
+          10
+        ]
+      },
+      "nota": "elevación positiva = el brazo sube hacia delante (para el golpe al suelo: subir a ~110 y bajar de golpe a -10); abertura positiva = la mano se va hacia +x"
+    },
+    "brazo_i_antebrazo": {
+      "nodo": "brazo_i_antebrazo",
+      "padre": "brazo_i_hombro",
+      "pivote": [
+        -0.02,
+        -0.48,
+        -0.06
+      ],
+      "pivote_modelo": [
+        -0.58,
+        1.24,
+        -0.08
+      ],
+      "ejes": {
+        "codo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "codo": [
+          -25,
+          95
+        ]
+      },
+      "nota": "positivo = la muñeca sube (dobla el codo)"
+    },
+    "brazo_i_maza": {
+      "nodo": "brazo_i_maza",
+      "padre": "brazo_i_antebrazo",
+      "pivote": [
+        0.0,
+        -0.3,
+        -0.32
+      ],
+      "pivote_modelo": [
+        -0.58,
+        0.94,
+        -0.4
+      ],
+      "ejes": {
+        "cabeceo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "cabeceo": [
+          -40,
+          60
+        ]
+      },
+      "nota": "maza hidráulica: el vástago y la cabeza son fijos"
+    },
+    "pierna_i_muslo": {
+      "nodo": "pierna_i_muslo",
+      "padre": "torso",
+      "pivote": [
+        -0.33,
+        -0.02,
+        0.02
+      ],
+      "pivote_modelo": [
+        -0.33,
+        1.0,
+        0.02
+      ],
+      "ejes": {
+        "cadera": [
+          1,
+          0,
+          0
+        ],
+        "separacion": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rango_grados": {
+        "cadera": [
+          -45,
+          60
+        ],
+        "separacion": [
+          -12,
+          12
+        ]
+      },
+      "nota": "cadera positiva = la rodilla sube hacia delante"
+    },
+    "pierna_i_tibia": {
+      "nodo": "pierna_i_tibia",
+      "padre": "pierna_i_muslo",
+      "pivote": [
+        0.0,
+        -0.38,
+        -0.22
+      ],
+      "pivote_modelo": [
+        -0.33,
+        0.62,
+        -0.2
+      ],
+      "ejes": {
+        "rodilla": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "rodilla": [
+          -50,
+          30
+        ]
+      },
+      "nota": "rodilla adelantada (digitígrada): negativo = dobla más (el tobillo sube hacia atrás)"
+    },
+    "pierna_i_pie": {
+      "nodo": "pierna_i_pie",
+      "padre": "pierna_i_tibia",
+      "pivote": [
+        0.0,
+        -0.32,
+        0.33
+      ],
+      "pivote_modelo": [
+        -0.33,
+        0.3,
+        0.13
+      ],
+      "ejes": {
+        "tobillo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "tobillo": [
+          -40,
+          40
+        ]
+      },
+      "nota": "positivo = la puntera sube; en apoyo, mantener la planta paralela al suelo"
+    },
+    "brazo_d_hombro": {
+      "nodo": "brazo_d_hombro",
+      "padre": "torso",
+      "pivote": [
+        0.56,
+        0.7,
+        -0.02
+      ],
+      "pivote_modelo": [
+        0.56,
+        1.72,
+        -0.02
+      ],
+      "ejes": {
+        "elevacion": [
+          1,
+          0,
+          0
+        ],
+        "abertura": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rango_grados": {
+        "elevacion": [
+          -45,
+          130
+        ],
+        "abertura": [
+          -10,
+          35
+        ]
+      },
+      "nota": "elevación positiva = el brazo sube hacia delante (para el golpe al suelo: subir a ~110 y bajar de golpe a -10); abertura positiva = la mano se va hacia +x"
+    },
+    "brazo_d_antebrazo": {
+      "nodo": "brazo_d_antebrazo",
+      "padre": "brazo_d_hombro",
+      "pivote": [
+        0.02,
+        -0.48,
+        -0.06
+      ],
+      "pivote_modelo": [
+        0.58,
+        1.24,
+        -0.08
+      ],
+      "ejes": {
+        "codo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "codo": [
+          -25,
+          95
+        ]
+      },
+      "nota": "positivo = la muñeca sube (dobla el codo)"
+    },
+    "brazo_d_pinza": {
+      "nodo": "brazo_d_pinza",
+      "padre": "brazo_d_antebrazo",
+      "pivote": [
+        0.0,
+        -0.34,
+        -0.34
+      ],
+      "pivote_modelo": [
+        0.58,
+        0.9,
+        -0.42
+      ],
+      "ejes": {
+        "cabeceo": [
+          1,
+          0,
+          0
+        ],
+        "giro": [
+          0.0,
+          -0.9119,
+          -0.4104
+        ]
+      },
+      "rango_grados": {
+        "cabeceo": [
+          -40,
+          60
+        ],
+        "giro": [
+          -90,
+          90
+        ]
+      },
+      "nota": "pinza de tres garras fijas (entreabiertas); giro alrededor de su eje"
+    },
+    "pierna_d_muslo": {
+      "nodo": "pierna_d_muslo",
+      "padre": "torso",
+      "pivote": [
+        0.33,
+        -0.02,
+        0.02
+      ],
+      "pivote_modelo": [
+        0.33,
+        1.0,
+        0.02
+      ],
+      "ejes": {
+        "cadera": [
+          1,
+          0,
+          0
+        ],
+        "separacion": [
+          0,
+          0,
+          1
+        ]
+      },
+      "rango_grados": {
+        "cadera": [
+          -45,
+          60
+        ],
+        "separacion": [
+          -12,
+          12
+        ]
+      },
+      "nota": "cadera positiva = la rodilla sube hacia delante"
+    },
+    "pierna_d_tibia": {
+      "nodo": "pierna_d_tibia",
+      "padre": "pierna_d_muslo",
+      "pivote": [
+        0.0,
+        -0.38,
+        -0.22
+      ],
+      "pivote_modelo": [
+        0.33,
+        0.62,
+        -0.2
+      ],
+      "ejes": {
+        "rodilla": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "rodilla": [
+          -50,
+          30
+        ]
+      },
+      "nota": "rodilla adelantada (digitígrada): negativo = dobla más (el tobillo sube hacia atrás)"
+    },
+    "pierna_d_pie": {
+      "nodo": "pierna_d_pie",
+      "padre": "pierna_d_tibia",
+      "pivote": [
+        0.0,
+        -0.32,
+        0.33
+      ],
+      "pivote_modelo": [
+        0.33,
+        0.3,
+        0.13
+      ],
+      "ejes": {
+        "tobillo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "tobillo": [
+          -40,
+          40
+        ]
+      },
+      "nota": "positivo = la puntera sube; en apoyo, mantener la planta paralela al suelo"
+    }
+  },
+  "brazos": [
+    {
+      "lado": "izquierdo",
+      "herramienta": "maza",
+      "nodos": [
+        "brazo_i_hombro",
+        "brazo_i_antebrazo",
+        "brazo_i_maza"
+      ],
+      "longitudes": {
+        "brazo": 0.4841,
+        "antebrazo": 0.4386,
+        "herramienta": 0.68
+      },
+      "hombro": [
+        -0.56,
+        1.72,
+        -0.02
+      ],
+      "codo": [
+        -0.58,
+        1.24,
+        -0.08
+      ],
+      "muneca": [
+        -0.58,
+        0.94,
+        -0.4
+      ],
+      "punta": [
+        -0.58,
+        0.2887,
+        -0.5954
+      ],
+      "eje_bisagras": [
+        1,
+        0,
+        0
+      ],
+      "angulos_reposo_grados": {
+        "brazo": 7.1,
+        "antebrazo": 46.8,
+        "herramienta": 16.7
+      }
+    },
+    {
+      "lado": "derecho",
+      "herramienta": "pinza",
+      "nodos": [
+        "brazo_d_hombro",
+        "brazo_d_antebrazo",
+        "brazo_d_pinza"
+      ],
+      "longitudes": {
+        "brazo": 0.4841,
+        "antebrazo": 0.4808,
+        "herramienta": 0.48
+      },
+      "hombro": [
+        0.56,
+        1.72,
+        -0.02
+      ],
+      "codo": [
+        0.58,
+        1.24,
+        -0.08
+      ],
+      "muneca": [
+        0.58,
+        0.9,
+        -0.42
+      ],
+      "punta": [
+        0.58,
+        0.4623,
+        -0.617
+      ],
+      "eje_bisagras": [
+        1,
+        0,
+        0
+      ],
+      "angulos_reposo_grados": {
+        "brazo": 7.1,
+        "antebrazo": 45.0,
+        "herramienta": 24.2
+      }
+    }
+  ],
+  "piernas": [
+    {
+      "lado": "izquierda",
+      "nodos": [
+        "pierna_i_muslo",
+        "pierna_i_tibia",
+        "pierna_i_pie"
+      ],
+      "longitudes": {
+        "muslo": 0.4391,
+        "tibia": 0.4597,
+        "pie": 0.3448
+      },
+      "cadera": [
+        -0.33,
+        1.0,
+        0.02
+      ],
+      "rodilla": [
+        -0.33,
+        0.62,
+        -0.2
+      ],
+      "tobillo": [
+        -0.33,
+        0.3,
+        0.13
+      ],
+      "pie_reposo": [
+        -0.33,
+        0.0,
+        -0.04
+      ],
+      "eje_bisagras": [
+        1,
+        0,
+        0
+      ],
+      "angulos_reposo_grados": {
+        "muslo": 30.1,
+        "tibia": -45.9,
+        "pie": 29.5
+      },
+      "planta": {
+        "largo": 0.53,
+        "ancho": 0.34,
+        "alto_tobillo": 0.3
+      }
+    },
+    {
+      "lado": "derecha",
+      "nodos": [
+        "pierna_d_muslo",
+        "pierna_d_tibia",
+        "pierna_d_pie"
+      ],
+      "longitudes": {
+        "muslo": 0.4391,
+        "tibia": 0.4597,
+        "pie": 0.3448
+      },
+      "cadera": [
+        0.33,
+        1.0,
+        0.02
+      ],
+      "rodilla": [
+        0.33,
+        0.62,
+        -0.2
+      ],
+      "tobillo": [
+        0.33,
+        0.3,
+        0.13
+      ],
+      "pie_reposo": [
+        0.33,
+        0.0,
+        -0.04
+      ],
+      "eje_bisagras": [
+        1,
+        0,
+        0
+      ],
+      "angulos_reposo_grados": {
+        "muslo": 30.1,
+        "tibia": -45.9,
+        "pie": 29.5
+      },
+      "planta": {
+        "largo": 0.53,
+        "ancho": 0.34,
+        "alto_tobillo": 0.3
+      }
+    }
+  ],
+  "puntos": {
+    "ojo": {
+      "nodo": "ojo",
+      "padre": "cabeza",
+      "pos": [
+        0.0,
+        0.005,
+        -0.335
+      ],
+      "pos_modelo": [
+        0.0,
+        1.805,
+        -0.535
+      ]
+    },
+    "ojo_menor_i": {
+      "nodo": "ojo_menor_i",
+      "padre": "cabeza",
+      "pos": [
+        -0.098,
+        -0.062,
+        -0.322
+      ],
+      "pos_modelo": [
+        -0.098,
+        1.738,
+        -0.522
+      ]
+    },
+    "ojo_menor_d": {
+      "nodo": "ojo_menor_d",
+      "padre": "cabeza",
+      "pos": [
+        0.098,
+        -0.062,
+        -0.322
+      ],
+      "pos_modelo": [
+        0.098,
+        1.738,
+        -0.522
+      ]
+    },
+    "nucleo_centro": {
+      "nodo": "nucleo_centro",
+      "padre": "nucleo",
+      "pos": [
+        0.0,
+        0.0,
+        -0.0
+      ],
+      "pos_modelo": [
+        0.0,
+        1.5,
+        0.33
+      ]
+    },
+    "punta_maza": {
+      "nodo": "punta_maza",
+      "padre": "brazo_i_maza",
+      "pos": [
+        0.0,
+        -0.6513,
+        -0.1954
+      ],
+      "pos_modelo": [
+        -0.58,
+        0.2887,
+        -0.5954
+      ]
+    },
+    "punta_pinza": {
+      "nodo": "punta_pinza",
+      "padre": "brazo_d_pinza",
+      "pos": [
+        0.0,
+        -0.4377,
+        -0.197
+      ],
+      "pos_modelo": [
+        0.58,
+        0.4623,
+        -0.617
+      ]
+    },
+    "testigo_luz": {
+      "nodo": "testigo_luz",
+      "padre": "testigo",
+      "pos": [
+        0.0,
+        0.022,
+        -0.0
+      ],
+      "pos_modelo": [
+        0.13,
+        1.997,
+        0.33
+      ]
+    },
+    "pie_i": {
+      "nodo": "pie_i",
+      "padre": "pierna_i_pie",
+      "pos": [
+        0.0,
+        -0.3,
+        -0.17
+      ],
+      "pos_modelo": [
+        -0.33,
+        0.0,
+        -0.04
+      ]
+    },
+    "pie_d": {
+      "nodo": "pie_d",
+      "padre": "pierna_d_pie",
+      "pos": [
+        0.0,
+        -0.3,
+        -0.17
+      ],
+      "pos_modelo": [
+        0.33,
+        0.0,
+        -0.04
+      ]
+    }
+  },
+  "nucleo": {
+    "nodo": "nucleo",
+    "centro": [
+      0.0,
+      1.5,
+      0.33
+    ],
+    "radio": 0.1,
+    "medio_alto": 0.23,
+    "eje": [
+      0,
+      1,
+      0
+    ],
+    "normal": [
+      0,
+      0,
+      1
+    ],
+    "radio_impacto": 0.16,
+    "nota": "cilindro vertical a la espalda, visible entre dos placas desde unos ±60° por detrás; radio_impacto incluye la jaula. Abierto hacia +z (detrás del dron)"
+  },
+  "materiales": {
+    "coloso": {
+      "color": "tex/coloso_col.webp",
+      "normal": "tex/coloso_nor.webp",
+      "orm": "tex/coloso_orm.webp",
+      "emisivo": "tex/coloso_emi.webp",
+      "canales_orm": {
+        "r": "oclusion",
+        "g": "rugosidad",
+        "b": "metal"
+      },
+      "intensidad_emisiva": 3.0,
+      "tam_color": 2048,
+      "tam_normal": 1024,
+      "emisores": {
+        "ojo": [
+          1.0,
+          0.012,
+          0.006
+        ],
+        "ojos_menores": [
+          0.45,
+          0.006,
+          0.003
+        ],
+        "nucleo": [
+          0.3,
+          0.66,
+          1.0
+        ],
+        "testigo": [
+          1.0,
+          0.3,
+          0.015
+        ]
+      }
+    }
+  }
+}
