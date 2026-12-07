@@ -1050,5 +1050,17 @@
         4.4
       ]
     }
-  }
+  },
+  "apariciones": [
+    { "pos": [0.0, 0.0, -13.8], "zona": "esclusa_pasillo" },
+    { "pos": [0.3, 0.0, -12.0], "zona": "conducto_pasillo" },
+    { "pos": [3.0, 0.0, 2.0], "zona": "conducto_sureste" },
+    { "pos": [-2.95, 0.0, 1.55], "zona": "conducto_suroeste" },
+    { "pos": [2.85, 0.0, -1.2], "zona": "rejilla_este" },
+    { "pos": [-2.7, 0.0, -1.5], "zona": "rejilla_oeste" }
+  ],
+  "terminales": [
+    { "pos": [-0.3, 0.0, -0.2], "nombre": "consola_central" },
+    { "pos": [2.9, 0.0, 0.3], "nombre": "terminal_este" }
+  ]
 }

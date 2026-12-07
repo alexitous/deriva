@@ -25,11 +25,20 @@ export class Arsenal {
     objetivos: () => readonly Objetivo[],
     azar: Azar,
     llevadas: readonly ArmaId[] = ARMAS_ORDEN,
+    /**
+     * Arma con la que se empieza, ya en la mano y lista para disparar. Sin ella se saca la primera
+     * de `ARMAS_ORDEN` que se lleve (con su tiempo de cambio).
+     */
+    inicial?: ArmaId,
   ) {
     this.ctx = { eventos, mundo, objetivos, azar };
     for (const id of ARMAS_ORDEN) if (llevadas.includes(id)) this.anadir(id);
-    this.actualId = this.orden[0] ?? 'pistola';
-    this.actual.sacar();
+    if (inicial && this.armas.has(inicial)) {
+      this.actualId = inicial;
+    } else {
+      this.actualId = this.orden[0] ?? 'pistola';
+      this.actual.sacar();
+    }
   }
 
   get actual(): Arma {

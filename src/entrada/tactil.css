@@ -27,15 +27,16 @@
 #tactil.sin-combate .boton.saltar { right: calc(env(safe-area-inset-right, 0px) + 18px); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); }
 #tactil.sin-combate .boton.agachar { font-size: 10px; right: calc(env(safe-area-inset-right, 0px) + 100px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px); width: 58px; height: 58px; }
 
-/* Combate: disparo grande en la esquina, recargar encima, arma, saltar y agachar a su izquierda. */
-#tactil .boton.disparo { right: calc(env(safe-area-inset-right, 0px) + 22px); bottom: calc(env(safe-area-inset-bottom, 0px) + 24px);
-  width: 96px; height: 96px; border-color: rgba(255,170,120,.6); background: rgba(40,20,14,.35); }
-#tactil .boton.disparo .nucleo { width: 40px; height: 40px; border-radius: 50%; border: 2px solid rgba(255,190,150,.8); }
+/* Combate: disparo grande en la esquina, recargar encima, arma, saltar y agachar a su izquierda.
+   Más pequeños y pegados al borde inferior para tapar menos el arma (ninguno baja de 56 px). */
+#tactil .boton.disparo { right: calc(env(safe-area-inset-right, 0px) + 14px); bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  width: 84px; height: 84px; border-color: rgba(255,170,120,.6); background: rgba(40,20,14,.35); }
+#tactil .boton.disparo .nucleo { width: 34px; height: 34px; border-radius: 50%; border: 2px solid rgba(255,190,150,.8); }
 #tactil .boton.disparo.pulsado { background: rgba(255,140,90,.35); }
-#tactil .boton.recargar { right: calc(env(safe-area-inset-right, 0px) + 42px); bottom: calc(env(safe-area-inset-bottom, 0px) + 134px); width: 56px; height: 56px; }
-#tactil .boton.arma { right: calc(env(safe-area-inset-right, 0px) + 132px); bottom: calc(env(safe-area-inset-bottom, 0px) + 104px); width: 54px; height: 54px; font-size: 10px; }
-#tactil:not(.sin-combate) .boton.saltar { right: calc(env(safe-area-inset-right, 0px) + 132px); bottom: calc(env(safe-area-inset-bottom, 0px) + 22px); width: 64px; height: 64px; }
-#tactil:not(.sin-combate) .boton.agachar { font-size: 10px; right: calc(env(safe-area-inset-right, 0px) + 208px); bottom: calc(env(safe-area-inset-bottom, 0px) + 14px); width: 56px; height: 56px; }
+#tactil .boton.recargar { right: calc(env(safe-area-inset-right, 0px) + 28px); bottom: calc(env(safe-area-inset-bottom, 0px) + 106px); width: 56px; height: 56px; }
+#tactil .boton.arma { right: calc(env(safe-area-inset-right, 0px) + 108px); bottom: calc(env(safe-area-inset-bottom, 0px) + 80px); width: 56px; height: 56px; font-size: 10px; }
+#tactil:not(.sin-combate) .boton.saltar { right: calc(env(safe-area-inset-right, 0px) + 108px); bottom: calc(env(safe-area-inset-bottom, 0px) + 10px); width: 58px; height: 58px; }
+#tactil:not(.sin-combate) .boton.agachar { font-size: 10px; right: calc(env(safe-area-inset-right, 0px) + 176px); bottom: calc(env(safe-area-inset-bottom, 0px) + 8px); width: 56px; height: 56px; }
 
 /* Aviso en vertical: el juego es solo horizontal. */
 #girar { position: fixed; inset: 0; z-index: 50; display: none; flex-direction: column; align-items: center; justify-content: center;

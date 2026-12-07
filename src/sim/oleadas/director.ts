@@ -2,7 +2,7 @@ import type { Vec3 } from '../../nivel/tipos';
 import { Azar } from '../azar';
 import { ColaEventos } from '../tipos';
 import {
-  CONO_VISTA, DIST_MIN_APARICION, DIST_VISTA, MAX_VIVOS, OLEADAS, PREPARACION,
+  CONO_VISTA, CONO_VISTA_CERCA, DIST_MIN_APARICION, DIST_MIN_CERCA, DIST_VISTA, MAX_VIVOS, OLEADAS, PREPARACION,
   type DatosOleada, type TipoEnemigo,
 } from '../datos/oleadas';
 import type { EventoOleadas } from './eventos';
@@ -211,32 +211,41 @@ export class Director {
 
   /**
    * Punto lejos del jugador y fuera de su vista inmediata. Entre los válidos reparte: el menos
-   * usado, sin repetir el anterior. Si ninguno es válido, el más lejano.
+   * usado, sin repetir el anterior. Si ninguno está a `DIST_MIN_APARICION` (nivel pequeño), valen
+   * los que estén a `DIST_MIN_CERCA` fuera de su campo visual y el más lejano si está a esa
+   * distancia. Si tampoco hay ninguno, el más lejano.
    */
   private elegirPunto(ctx: ContextoDirector): PuntoAparicion | null {
     const { puntos, jugador } = ctx;
     if (puntos.length === 0) return null;
     const p = jugador.pos;
     const validos: number[] = [];
+    const cerca: number[] = [];
     let lejano = 0;
     let dMax = -1;
+    const enVista = (pt: PuntoAparicion, cono: number): boolean => {
+      if (jugador.yaw === undefined) return false;
+      const dx = pt.pos[0] - p[0], dz = pt.pos[2] - p[2];
+      const horiz = Math.hypot(dx, dz);
+      if (horiz <= 1e-6) return false;
+      const cos = (dx * -Math.sin(jugador.yaw) + dz * -Math.cos(jugador.yaw)) / horiz;
+      return Math.acos(Math.min(1, Math.max(-1, cos))) < cono;
+    };
     puntos.forEach((pt, i) => {
       const d = distancia(pt.pos, p);
       if (d > dMax) {
         dMax = d;
         lejano = i;
       }
+      if (d >= DIST_MIN_CERCA && !enVista(pt, CONO_VISTA_CERCA)) cerca.push(i);
       if (d < DIST_MIN_APARICION) return;
-      if (jugador.yaw !== undefined && d < DIST_VISTA) {
-        const dx = pt.pos[0] - p[0], dz = pt.pos[2] - p[2];
-        const horiz = Math.hypot(dx, dz);
-        if (horiz > 1e-6) {
-          const cos = (dx * -Math.sin(jugador.yaw) + dz * -Math.cos(jugador.yaw)) / horiz;
-          if (Math.acos(Math.min(1, Math.max(-1, cos))) < CONO_VISTA) return;
-        }
-      }
+      if (d < DIST_VISTA && enVista(pt, CONO_VISTA)) return;
       validos.push(i);
     });
+    if (validos.length === 0) {
+      if (dMax >= DIST_MIN_CERCA && !cerca.includes(lejano)) cerca.push(lejano);
+      validos.push(...cerca);
+    }
     let elegido: number;
     if (validos.length === 0) {
       elegido = lejano;

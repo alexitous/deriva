@@ -38,6 +38,32 @@ describe('juego', () => {
     const e = p.estado();
     expect(e.arma).toBe('fusil');
     expect(e.cargador).toBe(45);
+    // En la mano desde el principio: sin el medio segundo de sacar el arma.
+    expect(p.arsenal.actual.estado).toBe('lista');
+    const c = new EntradaCombate();
+    c.manual = true;
+    j.paso(DT, cuerpo(), c);
+    expect(j.partida!.estado().cargador).toBe(44);
+  });
+
+  it('la tienda solo se abre entre oleadas junto a la terminal y saltar la pausa lanza la oleada', () => {
+    const j = new Juego(nivel);
+    const p = j.empezar();
+    const c = new EntradaCombate();
+    const t = nivel.terminales![0].pos;
+    const junto: CuerpoJugador = { pos: [...t] as Vec3, ojos: [t[0], 1.65, t[2]], yaw: 0, pitch: 0, vel: 0 };
+    j.paso(DT, cuerpo(), c);
+    expect(j.tiendaDisponible).toBe(false);
+    j.paso(DT, junto, c);
+    expect(j.tiendaDisponible).toBe(true);
+    expect(j.comprar('municion')).toEqual({ ok: false, motivo: 'sin_creditos' });
+    expect(j.vaciarEventos().some((e) => e.tipo === 'compra_rechazada')).toBe(true);
+    expect(j.pausaSaltable).toBe(true);
+    expect(j.saltarPausa()).toBe(true);
+    j.paso(DT, junto, c);
+    expect(p.fase).toBe('oleada');
+    expect(j.tiendaDisponible).toBe(false);
+    expect(j.comprar('municion')).toEqual({ ok: false, motivo: 'cerrada' });
   });
 
   it('disparar gasta munición, R recarga y 1-2 cambian de arma', () => {

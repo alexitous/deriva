@@ -64,6 +64,10 @@
 #hud .aviso { position: absolute; left: 0; right: 0; top: 26%; text-align: center; font-size: 22px; letter-spacing: .3em; opacity: 0; }
 #hud .aviso small { display: block; font-size: 11px; letter-spacing: .15em; margin-top: 6px; color: rgba(216,230,239,.75); }
 #hud .aviso.alerta { color: var(--alerta); }
+#hud .recogida { position: absolute; left: 0; right: 0; top: calc(50% + 62px); text-align: center; font-size: 13px; letter-spacing: .2em; opacity: 0; color: #ffd27a; }
+#hud .recogida.vida { color: #8dffb0; }
+#hud .recogida.compra { color: #8fd3ff; }
+#hud .recogida.rechazo { color: var(--alerta); }
 #hud .recarga { position: absolute; left: 50%; top: calc(50% + 34px); transform: translateX(-50%); font-size: 11px; letter-spacing: .2em; text-align: center; }
 #hud .recarga .prog { width: 70px; height: 2px; margin: 4px auto 0; background: rgba(216,230,239,.2); }
 #hud .recarga .prog b { display: block; height: 100%; background: var(--acento); }

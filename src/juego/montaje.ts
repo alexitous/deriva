@@ -12,6 +12,9 @@ import { VistaArma } from '../vista/arma';
 import { VistaReptadores } from '../vista/enemigos/reptadores';
 import { Hud } from '../interfaz/hud';
 import { Pantallas } from '../interfaz/pantallas';
+import { Tienda } from '../interfaz/tienda';
+import type { ArticuloId } from '../sim/datos/economia';
+import type { CompraPartida } from '../sim/partida';
 import { ARMAS_ORDEN, type ArmaId } from '../sim/datos/armas';
 import type { TipoEnemigo } from '../sim/datos/enemigos';
 import { almacenMarcaLocal } from './almacen';
@@ -65,6 +68,16 @@ export interface ResumenPartida {
   objetivo: number | null;
   friccion: number;
   resultado: { victoria: boolean; puntuacion: number; mejor: number; nuevaMarca: boolean } | null;
+  /** Recogidas en el suelo. */
+  recogidas: { id: number; clase: 'municion' | 'vida'; pos: Vec3; cantidad: number; resto: number }[];
+  /** Recogidas que dibuja la vista provisional en este fotograma. */
+  recogidasDibujadas: number;
+  /** Tienda: se puede abrir (entre oleadas, junto a la terminal), está abierta, y se ve el botón. */
+  tienda: { disponible: boolean; abierta: boolean; boton: boolean; saltar: boolean };
+  /** Torretas colocadas. */
+  torretas: number;
+  /** Último aviso pequeño del HUD (recogida o compra). */
+  avisoRecogida: string;
   hud: boolean;
   pantalla: 'inicio' | 'pausa' | 'fin' | null;
 }
@@ -93,6 +106,29 @@ export function instalarCombate(d: DepsCombate) {
   const bloquear = () => { if (raton() && document.pointerLockElement !== d.lienzo) d.lienzo.requestPointerLock?.(); };
   const soltarPuntero = () => { if (document.pointerLockElement) document.exitPointerLock?.(); };
 
+  // Terminal de compra: con ratón, abrirla suelta el puntero sin pausar; cerrarla lo vuelve a coger.
+  const tienda = new Tienda(juego, {
+    abrir: () => abrirTienda(true),
+    cerrar: () => abrirTienda(false),
+    comprar: (id) => { comprar(id); },
+    saltar: () => { juego.saltarPausa(); abrirTienda(false); },
+  });
+  function abrirTienda(on: boolean): void {
+    if (on === tienda.abierta) return;
+    if (on && !juego.tiendaDisponible) return;
+    tienda.abierta = on;
+    if (on) {
+      d.combate.soltarTodo();
+      soltarPuntero();
+    } else if (juego.fase === 'jugando') bloquear();
+    tienda.actualizar();
+  }
+  function comprar(id: ArticuloId): CompraPartida {
+    const r = juego.comprar(id);
+    tienda.actualizar();
+    return r;
+  }
+
   function empezar(op: OpcionesEmpezar = {}): void {
     d.reiniciarJugador();
     d.combate.soltarTodo();
@@ -118,7 +154,11 @@ export function instalarCombate(d: DepsCombate) {
 
   addEventListener('keydown', (e) => {
     if (e.repeat) return;
-    if (e.code === 'KeyP' || e.code === 'Escape') {
+    if (e.code === 'KeyE' && juego.fase === 'jugando') {
+      abrirTienda(!tienda.abierta);
+    } else if (e.code === 'Escape' && tienda.abierta) {
+      abrirTienda(false);
+    } else if (e.code === 'KeyP' || e.code === 'Escape') {
       if (juego.fase === 'jugando') pausar(true);
       else if (juego.fase === 'pausa' && e.code === 'KeyP') { pausar(false); bloquear(); }
     } else if ((e.code === 'Enter' || e.code === 'Space') && juego.fase === 'paseo' && pantallas.mostrarInicio) {
@@ -129,7 +169,7 @@ export function instalarCombate(d: DepsCombate) {
   if (!d.captura) {
     // Perder el puntero (Esc) o la pestaña pausa la partida.
     document.addEventListener('pointerlockchange', () => {
-      if (!d.tactil && document.pointerLockElement !== d.lienzo && juego.fase === 'jugando') pausar(true);
+      if (!d.tactil && document.pointerLockElement !== d.lienzo && juego.fase === 'jugando' && !tienda.abierta) pausar(true);
     });
     document.addEventListener('visibilitychange', () => { if (document.hidden && juego.fase === 'jugando') pausar(true); });
   }
@@ -168,6 +208,10 @@ export function instalarCombate(d: DepsCombate) {
         faseAnterior = juego.fase;
       }
       pantallas.actualizar();
+      const abierta = tienda.abierta;
+      tienda.actualizar();
+      // Se cerró sola (se alejó o empezó la oleada): con ratón se recupera el puntero.
+      if (abierta && !tienda.abierta && juego.fase === 'jugando') bloquear();
     },
 
     /** Como recién cargado: sin partida, jugador en el inicio, controles sueltos. */
@@ -183,7 +227,22 @@ export function instalarCombate(d: DepsCombate) {
       arma.limpiar();
       reptadores.recibir(null, []);
       reptadores.limpiar();
+      tienda.abierta = false;
+      tienda.actualizar();
       pantallas.actualizar();
+    },
+
+    /** Abre o cierra la tienda (solo se abre si está disponible). Devuelve si queda abierta. */
+    tienda(on: boolean): boolean {
+      abrirTienda(on);
+      return tienda.abierta;
+    },
+    comprar,
+    /** Lanza ya la siguiente oleada. */
+    saltarPausa(): boolean {
+      const ok = juego.saltarPausa();
+      if (ok) abrirTienda(false);
+      return ok;
     },
 
     empezar,
@@ -237,6 +296,11 @@ export function instalarCombate(d: DepsCombate) {
         objetivo: p?.punteria.objetivo?.id ?? null,
         friccion: p?.friccionGiro ?? 1,
         resultado: r && { victoria: r.victoria, puntuacion: r.puntuacion, mejor: r.mejor, nuevaMarca: r.nuevaMarca },
+        recogidas: (p?.recogidas.activas ?? []).map((x) => ({ id: x.id, clase: x.clase, pos: [...x.pos] as Vec3, cantidad: x.cantidad, resto: x.resto })),
+        recogidasDibujadas: provisional.recogidasDibujadas,
+        tienda: { disponible: juego.tiendaDisponible, abierta: tienda.abierta, boton: !tienda.boton.hidden, saltar: !tienda.saltar.hidden },
+        torretas: p?.torretas.lista.length ?? 0,
+        avisoRecogida: hud.ultimaRecogida,
         hud: !hud.raiz.hidden,
         pantalla,
       };

@@ -26,6 +26,8 @@ if (problemas.length) throw new Error('Nivel inválido: ' + problemas.join('; ')
 
 const lienzo = document.getElementById('lienzo') as HTMLCanvasElement;
 const marcadorFps = document.getElementById('fps') as HTMLElement;
+// El contador tapaba los créditos del HUD: solo con `?fps` (y abajo a la izquierda, ver index.html).
+marcadorFps.hidden = !params.has('fps');
 
 const fovParam = Number(params.get('fov'));
 const vista = new Vista(lienzo, {
@@ -126,8 +128,10 @@ if (captura) {
     acum += dt; cuadros++;
     if (acum >= 0.5) {
       fps = cuadros / acum;
-      const i = vista.info();
-      marcadorFps.textContent = `${fps.toFixed(0)} fps · ${i.llamadas} dib · ${i.triangulos} tri · ${vista.calidad()}`;
+      if (!marcadorFps.hidden) {
+        const i = vista.info();
+        marcadorFps.textContent = `${fps.toFixed(0)} fps · ${i.llamadas} dib · ${i.triangulos} tri · ${vista.calidad()}`;
+      }
       acum = 0; cuadros = 0;
     }
     requestAnimationFrame(marco);
