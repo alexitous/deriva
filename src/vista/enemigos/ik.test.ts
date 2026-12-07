@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import json from '../../../public/enemigos/reptador.json';
 import type { DatosReptador } from './datos';
-import { excursionMaxima, piePorAngulos, prepararPatas, resolverPata, type V3 } from './ik';
+import { excursionMaxima, holgado, piePorAngulos, prepararPatas, resolverPata, type AngulosPata, type V3 } from './ik';
 
 const datos = json as unknown as DatosReptador;
 const patas = prepararPatas(datos);
@@ -111,5 +111,41 @@ describe('cinemática inversa de las patas', () => {
       expect(s).toBeGreaterThan(0.04);
       expect(resolverPata(patas[i], [reposo(i)[0], reposo(i)[1], reposo(i)[2] - s * 0.99], 0).alcanzado).toBe(true);
     }
+  });
+});
+
+describe('IK sin reservas (H5.2)', () => {
+  it('escribe en `out` lo mismo que devuelve sin él', () => {
+    const out: AngulosPata = { guinada: 0, femur: 0, tibia: 0, alcanzado: false };
+    for (let i = 0; i < patas.length; i++) {
+      const r = reposo(i);
+      const objetivo: V3 = [r[0] + 0.03, r[1] + 0.02, r[2] - 0.04];
+      const a = resolverPata(patas[i], objetivo);
+      const b = resolverPata(patas[i], objetivo, 0, out);
+      expect(b).toBe(out);
+      expect(b).toEqual(a);
+    }
+  });
+
+  it('`holgado` da lo mismo que repetir la IK con el margen', () => {
+    // objetivos al azar (con semilla) alrededor del reposo de cada pata, alcanzables y no
+    let x = 12345;
+    const azar = () => ((x = (Math.imul(x, 1103515245) + 12345) >>> 0) / 2 ** 32);
+    let comparados = 0, holgados = 0;
+    for (let k = 0; k < 3000; k++) {
+      const i = k % patas.length;
+      const r = reposo(i);
+      const objetivo: V3 = [r[0] + (azar() - 0.5) * 0.3, r[1] + (azar() - 0.5) * 0.2, r[2] + (azar() - 0.5) * 0.3];
+      const margen = (2 + azar() * 6) * Math.PI / 180;
+      const a = resolverPata(patas[i], objetivo);
+      if (!a.alcanzado) continue;
+      comparados++;
+      const h = holgado(patas[i], a, margen);
+      if (h) holgados++;
+      expect(h).toBe(resolverPata(patas[i], objetivo, margen).alcanzado);
+    }
+    expect(comparados).toBeGreaterThan(300);
+    expect(holgados).toBeGreaterThan(30);
+    expect(comparados - holgados).toBeGreaterThan(30);
   });
 });

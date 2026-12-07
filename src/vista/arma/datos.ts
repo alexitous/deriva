@@ -44,13 +44,42 @@ export interface FusilCargado {
   bytes: number;
 }
 
-async function textura(url: string, srgb: boolean, aniso: number): Promise<{ t: THREE.Texture; bytes: number }> {
+/** Opciones de la carga: `reserva` usa el camino más conservador; `fase` avisa de cada paso y lo que tardó. */
+export interface OpcionesCarga {
+  reserva?: boolean;
+  fase?: (nombre: string, ms: number) => void;
+}
+
+/**
+ * Imagen decodificada. Camino normal: `createImageBitmap` sin orientar ni premultiplicar. Reserva (si
+ * el normal falla o no responde): un `<img>` decodificado, que entienden todos los navegadores.
+ */
+async function imagen(blob: Blob, reserva: boolean): Promise<{ img: TexImageSource & { width: number; height: number }; bmp: boolean }> {
+  if (!reserva) {
+    try {
+      return { img: await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' }), bmp: true };
+    } catch (e) {
+      console.warn('Arma: createImageBitmap falló, se usa <img>', e);
+    }
+  }
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    return { img, bmp: false };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+async function textura(url: string, srgb: boolean, aniso: number, reserva = false): Promise<{ t: THREE.Texture; bytes: number }> {
   const r = await fetch(url);
   if (!r.ok) throw new Error(`No se pudo cargar ${url} (${r.status})`);
   const blob = await r.blob();
-  // imageOrientation 'none': la textura va tal cual (flipY = false, convención glTF)
-  const bmp = await createImageBitmap(blob, { imageOrientation: 'none', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-  const t = new THREE.Texture(bmp);
+  // tal cual: la textura va sin voltear (flipY = false, convención glTF)
+  const { img } = await imagen(blob, reserva);
+  const t = new THREE.Texture(img as THREE.Texture['image']);
   t.flipY = false;
   t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
   t.anisotropy = aniso;
@@ -59,20 +88,37 @@ async function textura(url: string, srgb: boolean, aniso: number): Promise<{ t: 
 }
 
 /** Carga `fusil.json`, `fusil.glb` y sus texturas desde `base` (la carpeta `armas/`). */
-export async function cargarFusil(base: string, renderer: THREE.WebGLRenderer): Promise<FusilCargado> {
-  const rj = await fetch(base + 'fusil.json');
+export async function cargarFusil(base: string, renderer: THREE.WebGLRenderer, op: OpcionesCarga = {}): Promise<FusilCargado> {
+  const reserva = !!op.reserva;
+  const fase = op.fase ?? (() => {});
+  let t0 = performance.now();
+  fase('json', 0);
+  const rj = await fetch(base + 'fusil.json', reserva ? { cache: 'reload' } : undefined);
   if (!rj.ok) throw new Error(`No se pudo cargar ${base}fusil.json (${rj.status})`);
   const datos = (await rj.json()) as DatosFusil;
+  fase('json', performance.now() - t0);
   const aniso = Math.min(4, renderer.capabilities.getMaxAnisotropy());
   const m = datos.materiales.fusil;
   let bytesGlb = 0;
+  t0 = performance.now();
+  fase('descarga', 0);
+  // GLB: en la reserva se descarga entero y se interpreta aparte (sin el cargador con progreso).
+  const glb = reserva
+    ? fetch(base + datos.modelo, { cache: 'reload' }).then(async (r) => {
+      if (!r.ok) throw new Error(`No se pudo cargar ${base}${datos.modelo} (${r.status})`);
+      const buf = await r.arrayBuffer();
+      bytesGlb = buf.byteLength;
+      return new GLTFLoader().parseAsync(buf, base);
+    })
+    : new GLTFLoader().loadAsync(base + datos.modelo, (e) => { bytesGlb = e.total || e.loaded; });
   const [gltf, color, normal, orm, emisivo] = await Promise.all([
-    new GLTFLoader().loadAsync(base + datos.modelo, (e) => { bytesGlb = e.total || e.loaded; }),
-    textura(base + m.color, true, aniso),
-    textura(base + m.normal, false, aniso),
-    textura(base + m.orm, false, aniso),
-    textura(base + m.emisivo, true, aniso),
+    glb,
+    textura(base + m.color, true, aniso, reserva),
+    textura(base + m.normal, false, aniso, reserva),
+    textura(base + m.orm, false, aniso, reserva),
+    textura(base + m.emisivo, true, aniso, reserva),
   ]);
+  fase('descarga', performance.now() - t0);
   return {
     datos,
     escena: gltf.scene,

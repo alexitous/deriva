@@ -60,8 +60,27 @@ export function sondasRecortadas(datos: DatosNivel, base: string, renderer: THRE
   return p;
 }
 
+/**
+ * La GPU puede dibujar en texturas de media precisión (lo necesita el prefiltrado de PMREM). En WebGL 2
+ * hace falta `EXT_color_buffer_half_float` o `EXT_color_buffer_float`; algunas Mali no las tienen y
+ * el prefiltrado dibujaría en un búfer incompleto (mapas negros y errores de GL).
+ */
+export function puedeFlotante(renderer: THREE.WebGLRenderer): boolean {
+  const e = renderer.extensions;
+  return e.has('EXT_color_buffer_half_float') || e.has('EXT_color_buffer_float');
+}
+
+/** Milisegundos de cada sonda prefiltrada (para el informe de carga) y si se usó el camino de reserva. */
+export const cargaSondas = { ms: [] as number[], reserva: false };
+
 async function generar(datos: DatosNivel, base: string, renderer: THREE.WebGLRenderer): Promise<(THREE.Texture | null)[]> {
   const lista = datos.sondas ?? [];
+  // Reserva: sin render en coma flotante no hay sondas recortadas (se quedan las del nivel).
+  if (!puedeFlotante(renderer)) {
+    cargaSondas.reserva = true;
+    console.warn('Sondas recortadas: la GPU no dibuja en coma flotante; se usan las del nivel');
+    return lista.map(() => null);
+  }
   const kDef = datos.lightmap?.k ?? 1;
   const fuentes = await Promise.all(lista.map((s) => pixeles(base + s.archivo).catch((e) => { console.warn('Sonda recortada:', e); return null; })));
   const pmrem = new THREE.PMREMGenerator(renderer);
@@ -69,6 +88,9 @@ async function generar(datos: DatosNivel, base: string, renderer: THREE.WebGLRen
   for (let i = 0; i < lista.length; i++) {
     const f = fuentes[i];
     if (!f) { out.push(null); continue; }
+    // una sonda por trozo: entre dos, el hilo queda libre para dibujar
+    if (i > 0) await new Promise((r) => setTimeout(r, 0));
+    const t0 = performance.now();
     const half = decodificarRecortada(f.w, f.h, f.px, lista[i].k ?? kDef);
     const tex = new THREE.DataTexture(half, f.w, f.h, THREE.RGBAFormat, THREE.HalfFloatType);
     tex.mapping = THREE.EquirectangularReflectionMapping;
@@ -79,6 +101,7 @@ async function generar(datos: DatosNivel, base: string, renderer: THREE.WebGLRen
     const rt = pmrem.fromEquirectangular(tex);
     tex.dispose();
     out.push(rt.texture);
+    cargaSondas.ms.push(performance.now() - t0);
   }
   pmrem.dispose();
   return out;

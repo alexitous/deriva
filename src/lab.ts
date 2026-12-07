@@ -16,6 +16,8 @@ import type { DatosOleada } from './sim/datos/oleadas';
 import type { ArticuloId } from './sim/datos/economia';
 import type { CompraPartida } from './sim/partida';
 import type { EstadoProyectiles } from './vista/proyectiles';
+import { perfil, type ResumenPerfil } from './sim/perfil';
+import { cargaSondas } from './vista/arma/sondasRecortadas';
 
 export interface EstadoLab {
   pos: [number, number, number];
@@ -130,6 +132,31 @@ export interface Lab {
   camara(): { dibujada: { pos: [number, number, number]; yaw: number; pitch: number; alabeo: number }; ojos: [number, number, number]; yaw: number; pitch: number; activa: boolean; magnitud: number; impulsos: number };
   /** Reparto del director: `n` apariciones de `tipo` con semilla; zona, radio libre y si el punto admite al tipo. */
   probarApariciones(tipo: TipoEnemigo, n: number, semilla: number): { zona: string; radioLibre: number; admite: boolean }[];
+
+  // Rendimiento (H5.2).
+  /**
+   * Desglose de CPU por bloques: media (`ms`) y peor (`peor`) de los últimos 60 fotogramas dibujados,
+   * en ms por fotograma (`sim.pasos` y `drones.animados` son recuentos). `memoria`: bytes del montón de
+   * JS si el navegador lo dice (`performance.memory`, solo Chrome), o null. `reiniciar` vacía la ventana.
+   */
+  perfil(reiniciar?: boolean): PerfilLab;
+  /**
+   * CPU de la vista de los drones: `n` fotogramas de 1/60 s (simulación y `dibujar` sin cronometrar,
+   * sin render) cronometrando solo el `actualizar` de los tres tipos con la cámara del jugador. Repite
+   * la tanda `tandas` veces y da la media de la mejor (la menos perturbada por otros procesos) y de
+   * todas, en ms por fotograma, y los drones animados por fotograma.
+   */
+  cpuDrones(n: number, tandas?: number): { mejor: number; media: number; animados: number };
+}
+
+/** Bloques del perfil (ver `sim/perfil.ts`): `sim*` simulación, `drones*` vista de los drones, `dib*` el resto de `dibujar`. */
+export interface PerfilLab extends ResumenPerfil {
+  memoria: number | null;
+  /** Milisegundos de cada paso de la carga de los modelos y de cada sonda recortada (PMREM). */
+  carga: {
+    arma: Record<string, number>; reptador: Record<string, number>; escupidor: Record<string, number>; coloso: Record<string, number>;
+    sondas: { ms: number[]; reserva: boolean };
+  };
 }
 
 export interface MedidaPasos { deslizamiento: number; errorPies: number; apoyadosMin: number; apoyadosMax: number; msMedia: number; msMax: number; peorPie: string }
@@ -137,6 +164,33 @@ export interface MedidaPasos { deslizamiento: number; errorPies: number; apoyado
 declare global {
   interface Window { lab: Lab }
 }
+
+/** Extensiones de render en coma flotante que `?sinflotante` hace desaparecer (como en algunas Mali). */
+const FLOTANTES = /^(EXT_color_buffer_float|EXT_color_buffer_half_float|EXT_float_blend|OES_texture_float_linear|OES_texture_half_float_linear)$/;
+
+/**
+ * `?sinflotante` (pruebas, H5.2): la GPU «no tiene» las extensiones de coma flotante. Se anulan en el
+ * prototipo de WebGL antes de que exista ningún contexto: este módulo se evalúa al importarlo, antes
+ * de que `main.ts` cree la vista.
+ */
+function anularFlotantes(): void {
+  for (const C of [globalThis.WebGL2RenderingContext, globalThis.WebGLRenderingContext]) {
+    if (!C) continue;
+    const proto = C.prototype as unknown as {
+      getExtension(nombre: string): unknown;
+      getSupportedExtensions(): string[] | null;
+    };
+    const getExtension = proto.getExtension;
+    const getSupported = proto.getSupportedExtensions;
+    proto.getExtension = function (this: unknown, nombre: string) {
+      return FLOTANTES.test(nombre) ? null : getExtension.call(this, nombre);
+    };
+    proto.getSupportedExtensions = function (this: unknown) {
+      return getSupported.call(this)?.filter((n) => !FLOTANTES.test(n)) ?? null;
+    };
+  }
+}
+if (typeof location !== 'undefined' && new URLSearchParams(location.search).has('sinflotante')) anularFlotantes();
 
 interface Deps {
   jugador: Jugador;
@@ -369,6 +423,44 @@ export function instalarLab(d: Deps): void {
     },
     probarApariciones(tipo, n, semilla) {
       return d.combate.probarApariciones(tipo, n, semilla);
+    },
+    cpuDrones(n, tandas = 1) {
+      const c = d.combate;
+      const cam = new THREE.PerspectiveCamera(60, innerWidth / Math.max(1, innerHeight), 0.05, 60);
+      cam.rotation.order = 'YXZ';
+      let t = Math.max(c.reptadores.ultimoTiempo, c.escupidores.ultimoTiempo, c.colosos.ultimoTiempo);
+      let mejor = Infinity, total = 0, animados = 0;
+      const vistas = [c.escupidores, c.colosos, c.reptadores];
+      const bAnim = perfil.bloque('drones.animados');
+      for (let k = 0; k < tandas; k++) {
+        let ms = 0;
+        for (let i = 0; i < n; i++) {
+          d.avanzar(1 / 60);
+          t += 1 / 60;
+          c.dibujar(t);
+          cam.position.set(...d.jugador.ojos);
+          cam.rotation.set(d.jugador.pitch, d.jugador.yaw, 0);
+          cam.updateMatrixWorld();
+          const a0 = bAnim.actual;
+          const t0 = performance.now();
+          for (const v of vistas) v.actualizar(cam, t);
+          ms += performance.now() - t0;
+          animados += bAnim.actual - a0;
+        }
+        mejor = Math.min(mejor, ms / n);
+        total += ms / n;
+      }
+      return { mejor, media: total / tandas, animados: animados / (n * tandas) };
+    },
+    perfil(reiniciar = false) {
+      if (reiniciar) perfil.reiniciar();
+      const mem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      const c = d.combate;
+      const carga = {
+        arma: c.armaVista.estado().carga.pasos, reptador: { ...c.reptadores.carga }, escupidor: { ...c.escupidores.carga },
+        coloso: { ...c.colosos.carga }, sondas: { ms: [...cargaSondas.ms], reserva: cargaSondas.reserva },
+      };
+      return { ...perfil.resumen(), memoria: mem ? mem.usedJSHeapSize : null, carga };
     },
   };
 }

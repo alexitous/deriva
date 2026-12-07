@@ -10,6 +10,10 @@
 // rojo → oscuro en el borde, un fresnel invertido) y no por el resplandor.
 
 import * as THREE from 'three';
+import { subirRango } from './enemigos/fundido';
+import { perfil } from '../sim/perfil';
+
+const B_PROYECTILES = perfil.bloque('dib.proyectiles');
 import type { Vec3 } from '../nivel/tipos';
 import { Azar } from '../sim/azar';
 import { ESCUPIDOR } from '../sim/datos/enemigos';
@@ -424,6 +428,7 @@ export class VistaProyectiles {
 
   /** Por fotograma, después de animar los escupidores (la boca ya está en su sitio). */
   actualizar(tiempo: number): void {
+    const t0 = perfil.ahora();
     // Hasta 1 s por fotograma: las marcas envejecen también tras un salto largo del reloj.
     const dt = this.tAnterior === null ? 0 : Math.min(1, Math.max(0, tiempo - this.tAnterior));
     this.tAnterior = tiempo;
@@ -433,7 +438,9 @@ export class VistaProyectiles {
     this.dibujarEstelas();
     this.dibujarParticulas(dt);
     this.dibujarMarcas(dt);
-    this.info.llamadas = [this.globos, this.estelas, this.gotas, this.humo, this.marcas].filter((m) => m.visible).length;
+    this.info.llamadas = (this.globos.visible ? 1 : 0) + (this.estelas.visible ? 1 : 0) + (this.gotas.visible ? 1 : 0)
+      + (this.humo.visible ? 1 : 0) + (this.marcas.visible ? 1 : 0);
+    B_PROYECTILES.sumar(t0);
   }
 
   private impactos(): void {
@@ -467,11 +474,18 @@ export class VistaProyectiles {
     this.pendientes = [];
   }
 
+  /** Nueva partícula (reutiliza las que ya acabaron: sin reservas mientras vuela un proyectil). */
   private particula(lista: Particula[], max: number, pos: Vec3 | THREE.Vector3, vel: THREE.Vector3, vida: number, tam: number): void {
-    if (lista.length >= max) lista.shift();
-    const p = Array.isArray(pos) ? new THREE.Vector3(pos[0], pos[1], pos[2]) : pos.clone();
-    lista.push({ pos: p, vel: vel.clone(), t: 0, vida, tam, semilla: this.azar.sig() });
+    if (lista.length >= max) this.libres.push(lista.shift()!);
+    const p = this.libres.pop() ?? { pos: new THREE.Vector3(), vel: new THREE.Vector3(), t: 0, vida: 0, tam: 0, semilla: 0 };
+    if (Array.isArray(pos)) p.pos.set(pos[0], pos[1], pos[2]); else p.pos.copy(pos);
+    p.vel.copy(vel);
+    p.t = 0; p.vida = vida; p.tam = tam; p.semilla = this.azar.sig();
+    lista.push(p);
   }
+  private readonly libres: Particula[] = [];
+  private readonly o = new THREE.Vector3();
+  private readonly vTmp = new THREE.Vector3();
 
   private marca(m: Marca): void {
     if (this.listaMarcas.length >= MAX_MARCAS) {
@@ -483,7 +497,8 @@ export class VistaProyectiles {
   }
 
   private dibujarGlobos(dt: number): void {
-    const vivos = new Set<number>();
+    const vivos = this.vivos;
+    vivos.clear();
     const z = this.azar;
     let n = 0;
     for (const p of this.partida?.gestor.proyectiles.lista ?? []) {
@@ -517,21 +532,27 @@ export class VistaProyectiles {
       this.info.radioDibujado = p.radio;
       this.info.radioSimulacion = p.radio;
       this.info.estiramiento = estira;
-      this.info.ultimo = [q[0], q[1], q[2]];
+      const u = (this.info.ultimo ??= [0, 0, 0]);
+      u[0] = q[0]; u[1] = q[1]; u[2] = q[2];
       // gotas y humo que se desprenden de la cola
       if (dt > 0) {
         e.gotas += GOTAS_POR_S * dt;
         e.humo += HUMO_POR_S * dt;
         const vel = this.w.copy(e.dir).multiplyScalar(-p.velocidad);
+        // (mismo orden de sorteos que antes: el azar con semilla da las mismas gotas)
+        const o = this.o, v = this.vTmp;
         for (; e.gotas >= 1; e.gotas--) {
-          const o = ahora.clone().addScaledVector(e.dir, p.radio * 0.8 + z.entre(0, p.velocidad * dt))
-            .add(new THREE.Vector3(z.entre(-1, 1), z.entre(-1, 1), z.entre(-1, 1)).multiplyScalar(p.radio * 0.5));
-          const v = vel.clone().multiplyScalar(z.entre(0.05, 0.3)).add(new THREE.Vector3(z.entre(-0.8, 0.8), z.entre(-0.3, 0.9), z.entre(-0.8, 0.8)));
+          o.copy(ahora).addScaledVector(e.dir, p.radio * 0.8 + z.entre(0, p.velocidad * dt));
+          const ox = z.entre(-1, 1), oy = z.entre(-1, 1), oz = z.entre(-1, 1);
+          o.x += ox * p.radio * 0.5; o.y += oy * p.radio * 0.5; o.z += oz * p.radio * 0.5;
+          v.copy(vel).multiplyScalar(z.entre(0.05, 0.3));
+          const vx = z.entre(-0.8, 0.8), vy = z.entre(-0.3, 0.9), vz = z.entre(-0.8, 0.8);
+          v.x += vx; v.y += vy; v.z += vz;
           this.particula(this.listaGotas, MAX_GOTAS, o, v, VIDA_GOTA * z.entre(0.5, 1.1), p.radio * z.entre(0.09, 0.2));
         }
         for (; e.humo >= 1; e.humo--) {
-          const o = ahora.clone().addScaledVector(e.dir, p.radio * z.entre(1, 2.5));
-          const v = new THREE.Vector3(z.entre(-0.15, 0.15), z.entre(0.15, 0.4), z.entre(-0.15, 0.15)).addScaledVector(vel, 0.04);
+          o.copy(ahora).addScaledVector(e.dir, p.radio * z.entre(1, 2.5));
+          v.set(z.entre(-0.15, 0.15), z.entre(0.15, 0.4), z.entre(-0.15, 0.15)).addScaledVector(vel, 0.04);
           this.particula(this.listaHumo, MAX_HUMO, o, v, VIDA_HUMO * z.entre(0.7, 1.2), p.radio * z.entre(0.7, 1.1));
         }
       }
@@ -567,13 +588,8 @@ export class VistaProyectiles {
 
   /** Mueve gotas (caen con la gravedad y se enfrían) y humo (sube, crece y se disipa) y los dibuja. */
   private dibujarParticulas(dt: number): void {
-    const viejas = (l: Particula[]) => {
-      let j = 0;
-      for (const p of l) { p.t += dt; if (p.t < p.vida) l[j++] = p; }
-      l.length = j;
-    };
-    viejas(this.listaGotas);
-    viejas(this.listaHumo);
+    envejecer(this.listaGotas, dt, this.libres);
+    envejecer(this.listaHumo, dt, this.libres);
     let n = 0;
     for (const p of this.listaGotas) {
       p.vel.y -= GRAVEDAD * dt;
@@ -629,12 +645,24 @@ export class VistaProyectiles {
     this.cerrar(this.marcas, n);
   }
 
+  /** Fija el recuento y sube solo las instancias usadas. */
   private cerrar(m: THREE.InstancedMesh, n: number): void {
     m.count = n;
     m.visible = n > 0;
     if (n > 0) {
-      m.instanceMatrix.needsUpdate = true;
-      if (m.instanceColor) m.instanceColor.needsUpdate = true;
+      let r = this.rangos.get(m);
+      if (!r) this.rangos.set(m, (r = [{ start: 0, count: 0 }, { start: 0, count: 0 }]));
+      subirRango(m.instanceMatrix, r[0], n * 16);
+      if (m.instanceColor) subirRango(m.instanceColor, r[1], n * 3);
     }
   }
+  private readonly rangos = new Map<THREE.InstancedMesh, { start: number; count: number }[]>();
+  private readonly vivos = new Set<number>();
+}
+
+/** Avanza la edad de las partículas y quita las que han acabado (en el sitio; van a `libres`). */
+function envejecer(l: Particula[], dt: number, libres: Particula[]): void {
+  let j = 0;
+  for (const p of l) { p.t += dt; if (p.t < p.vida) l[j++] = p; else libres.push(p); }
+  l.length = j;
 }

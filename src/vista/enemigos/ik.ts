@@ -50,7 +50,6 @@ export interface AngulosPata {
   alcanzado: boolean;
 }
 
-const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const fin = (x: number, def = 0) => (Number.isFinite(x) ? x : def);
 
@@ -96,14 +95,6 @@ export function prepararPatas(datos: Pick<DatosReptador, 'patas' | 'partes' | 'p
   });
 }
 
-/** Ángulo con signo (alrededor de +y) que lleva la dirección horizontal `a` a `b`. */
-function anguloY(a: V3, b: V3): number {
-  // giro positivo alrededor de +y: (x, z) → (x cos + z sin, −x sin + z cos)
-  const cruz = a[2] * b[0] - a[0] * b[2];
-  const punto = a[0] * b[0] + a[2] * b[2];
-  return Math.atan2(cruz, punto);
-}
-
 /** Gira un vector horizontal alrededor de +y. */
 export function girarY(v: V3, ang: number): V3 {
   const c = Math.cos(ang), s = Math.sin(ang);
@@ -114,23 +105,27 @@ export function girarY(v: V3, ang: number): V3 {
  * Ángulos de la pata para llevar el pie a `objetivo` (espacio del cuerpo). Nunca devuelve NaN:
  * si el objetivo no se alcanza, estira o recoge la pata hacia él dentro de los rangos.
  * `margen` (rad) estrecha los rangos para comprobar si un punto es cómodamente alcanzable.
+ * `out`: dónde escribir el resultado (sin reservar memoria; por defecto, un objeto nuevo).
  */
-export function resolverPata(p: Pata, objetivo: V3, margen = 0): AngulosPata {
-  const t: V3 = [fin(objetivo[0], p.coxa[0] + p.dir[0] * 0.1), fin(objetivo[1]), fin(objetivo[2], p.coxa[2] + p.dir[2] * 0.1)];
-  const v = sub(t, p.coxa);
+export function resolverPata(p: Pata, objetivo: V3, margen = 0, out?: AngulosPata): AngulosPata {
+  const tx = fin(objetivo[0], p.coxa[0] + p.dir[0] * 0.1), ty = fin(objetivo[1]), tz = fin(objetivo[2], p.coxa[2] + p.dir[2] * 0.1);
+  const vx = tx - p.coxa[0], vy = ty - p.coxa[1], vz = tz - p.coxa[2];
   let alcanzado = true;
   // 1. Coxa: orienta el plano de la pata hacia el objetivo.
   let gu = 0;
-  const horiz = Math.hypot(v[0], v[2]);
-  if (horiz > 1e-6) gu = anguloY(p.dir, v);
+  const horiz = Math.hypot(vx, vz);
+  // (ángulo con signo alrededor de +y que lleva la dirección de la pata a la del objetivo)
+  if (horiz > 1e-6) gu = Math.atan2(p.dir[2] * vx - p.dir[0] * vz, p.dir[0] * vx + p.dir[2] * vz);
   const gMin = p.rGuinada[0] + margen, gMax = p.rGuinada[1] - margen;
   if (gu < gMin || gu > gMax) { alcanzado = false; gu = clamp(gu, gMin, gMax); }
-  const d = girarY(p.dir, gu);
+  // dirección de la pata girada `gu` alrededor de +y
+  const cg = Math.cos(gu), sg = Math.sin(gu);
+  const dx = p.dir[0] * cg + p.dir[2] * sg, dz = -p.dir[0] * sg + p.dir[2] * cg;
   // 2. Fémur y tibia en el plano: objetivo relativo a la bisagra de la cadera.
-  const r = v[0] * d[0] + v[2] * d[2] - p.r0;
-  const h = v[1] - p.h0;
+  const r = vx * dx + vz * dz - p.r0;
+  const h = vy - p.h0;
   // fuera del plano (coxa recortada) no se alcanza
-  const fuera = Math.abs(-v[0] * d[2] + v[2] * d[0]);
+  const fuera = Math.abs(-vx * dz + vz * dx);
   if (fuera > 1e-4 && horiz > 1e-6) alcanzado = false;
   const { l1, l2 } = p;
   let dist = Math.hypot(r, h);
@@ -162,7 +157,25 @@ export function resolverPata(p: Pata, objetivo: V3, margen = 0): AngulosPata {
       if (e < mejor) { mejor = e; fe = f; ti = tt; }
     }
   }
-  return { guinada: fin(gu), femur: fin(fe), tibia: fin(ti), alcanzado };
+  const o = out ?? { guinada: 0, femur: 0, tibia: 0, alcanzado: true };
+  o.guinada = fin(gu);
+  o.femur = fin(fe);
+  o.tibia = fin(ti);
+  o.alcanzado = alcanzado;
+  return o;
+}
+
+/**
+ * Para un resultado alcanzado de `resolverPata(p, objetivo)`: ¿lo alcanzaría también con los rangos
+ * estrechados en `margen`? Da lo mismo que `resolverPata(p, objetivo, margen).alcanzado` sin repetir
+ * la IK (con el objetivo alcanzado, el margen solo cambia los límites con los que se comparan los
+ * ángulos).
+ */
+export function holgado(p: Pata, a: AngulosPata, margen: number): boolean {
+  if (!a.alcanzado) return false;
+  return a.guinada >= p.rGuinada[0] + margen && a.guinada <= p.rGuinada[1] - margen
+    && a.femur >= p.rFemur[0] + margen && a.femur <= p.rFemur[1] - margen
+    && a.tibia >= p.rTibia[0] + margen && a.tibia <= p.rTibia[1] - margen;
 }
 
 /** Posición del pie (espacio del cuerpo) para unos ángulos: cinemática directa en el plano. */

@@ -1,13 +1,16 @@
-// Reptadores con el modelo real: 23 `InstancedMesh` (una por parte del dron) con las matrices
-// calculadas en CPU desde la jerarquía, marcha procedural con IK, estados animados, ojo y testigo
-// por instancia, sombras de contacto, halos, chispas y el resplandor rojo del ojo más cercano (solo
-// en alto, en la luz puntual que comparte con el fogonazo: ver `arma/luzCompartida.ts`).
-// Lee la simulación (drones y eventos) y nunca la modifica.
+// Reptadores con el modelo real: las 23 partes del dron fundidas en una sola malla instanciada
+// (`fundido.ts`: las matrices de cada parte, calculadas en CPU desde la jerarquía, van en una textura),
+// marcha procedural con IK, estados animados, ojo y testigo por instancia, sombras de contacto, halos,
+// chispas y el resplandor rojo del ojo más cercano (solo en alto, en la luz puntual que comparte con el
+// fogonazo: ver `arma/luzCompartida.ts`). Lee la simulación (drones y eventos) y nunca la modifica.
 //
 // LOD: con el modelo completo solo se dibujan los `CERCANOS` drones más próximos a menos de
-// `DIST_LOD`; los demás usan una versión simplificada en la carga (`lod.ts`) con las 23 partes
-// fundidas en una sola malla instanciada, cuyas matrices por parte salen de una textura. Así el
-// nivel lejano cuesta una llamada de dibujo, no 23 (dos niveles de 23 partes no caben en las 100).
+// `DIST_LOD`; los demás usan una versión simplificada en la carga (`lod.ts`). Cada nivel es una
+// llamada de dibujo, haya los drones que haya (antes el completo eran 23 `InstancedMesh`).
+//
+// CPU (H5.2, ver `plan.ts`): los lejanos y los que no se ven se animan a menos fotogramas por segundo,
+// el tinte de la luz de la zona se recalcula por turnos, y en calidad baja todos van con el
+// simplificado y sin sombras de contacto ni halos. Sin reservas de memoria por fotograma.
 
 import * as THREE from 'three';
 import type { DatosNivel, Vec3 } from '../../nivel/tipos';
@@ -19,10 +22,15 @@ import { Muelle, suavizar, limitar, envolver } from '../arma/muelle';
 import { cargarReptador } from './carga';
 import type { DatosReptador } from './datos';
 import { Esqueleto, type AngulosPatas } from './esqueleto';
-import { excursionMaxima, prepararPatas, resolverPata, type Pata, type V3 } from './ik';
+import { excursionMaxima, holgado, prepararPatas, resolverPata, type AngulosPata, type Pata, type V3 } from './ik';
 import { Marcha } from './marcha';
 import { crearUniformes, materialReptador, type UniformesReptador } from './material';
-import { crearLod, LOD_POR_DEFECTO } from './lod';
+import { ceder, crearLod, LOD_POR_DEFECTO } from './lod';
+import {
+  B_ANIMADOS, B_ANIMAR, B_DRONES, B_EFECTOS, B_ENTORNO, B_IK, B_INSTANCIAS, B_LOD, B_LUZ, B_MATRICES,
+  nuevoRitmo, pasoAnimacion, tocaTinte, type RitmoDron,
+} from './plan';
+import { perfil } from '../../sim/perfil';
 import { luzCompartida, type LuzCompartida } from '../arma/luzCompartida';
 import { EfectosDrones } from './efectos';
 import { EntornoDrones } from './entorno';
@@ -49,6 +57,10 @@ export const DIST_LOD = 5;
 /** Luz roja del ojo: color y alcance (m). */
 const COLOR_OJO = new THREE.Color(0xff1a08);
 const ALCANCE_OJO = 3.2;
+/** Partes del modelo (cuerpo, cabeza, brazos, testigo y 6 × 3 de las patas). */
+const PARTES = 23;
+
+const porDistancia = (a: { dist: number }, b: { dist: number }) => a.dist - b.dist;
 
 interface Visual {
   id: number;
@@ -57,13 +69,24 @@ interface Visual {
   raiz: { x: number; y: number; z: number; yaw: number };
   /** Desplazamiento para apartarse de las paredes (suavizado). */
   aparte: [number, number];
-  posPrev: [number, number] | null;
+  posPrev: [number, number];
+  /** `posPrev` vale (la primera vez no hay posición anterior). */
+  hayPrev: boolean;
   vel: [number, number];
   velEscalar: number;
   yawPrev: number;
   giro: number;
   acel: number;
   marcha: Marcha;
+  /** Cuándo se anima (H5.2) y las matrices de la última animación (16 números por parte). */
+  ritmo: RitmoDron;
+  matrices: Float32Array;
+  /** Tinte de la luz de la zona recalculado por turnos (el dibujado se le acerca suavemente). */
+  tinteObj: THREE.Color;
+  enCuadro: boolean;
+  dist: number;
+  /** Orden por distancia entre los drones en cuadro (0 = el más cercano). */
+  puesto: number;
   cabeza: { guinada: number; cabeceo: number };
   sacAlabeo: Muelle;
   sacCabeceo: Muelle;
@@ -116,6 +139,8 @@ export interface EstadoReptadores {
   reflejos: boolean;
   bytes: number;
   triangulos: number;
+  /** Milisegundos de cada paso de la carga (el LOD incluye las esperas al ceder el hilo). */
+  carga: Record<string, number>;
   drones: { id: number; estado: string; pos: Vec3; yaw: number; ojo: number; muerto: boolean; tMuerte: number; ojoPos: Vec3; tinte: [number, number, number] }[];
 }
 
@@ -128,13 +153,11 @@ export class VistaReptadores {
   private patas: Pata[] = [];
   private neutros: [number, number][] = [];
   private zancadaMax = 0.2;
-  private mallas: THREE.InstancedMesh[] = [];
-  private material: THREE.MeshStandardMaterial | null = null;
+  /** Modelo completo: las 23 partes en una malla instanciada (una llamada). */
+  private completo: ModeloFundido | null = null;
   private uniformes: UniformesReptador = crearUniformes();
-  private luzA: THREE.InstancedBufferAttribute | null = null;
-  private luzT: THREE.InstancedBufferAttribute | null = null;
-  private destelloAttr: THREE.InstancedBufferAttribute | null = null;
   private readonly mats: THREE.Matrix4[] = [];
+  private cuadro = 0;
   /** Sombras, halos y chispas (compartidos con los demás tipos de dron si se pasan al construir). */
   readonly efectos: EfectosDrones;
   private readonly compartida: LuzCompartida;
@@ -144,7 +167,7 @@ export class VistaReptadores {
   private cuentaLod = { cerca: 0, lejos: 0 };
   private readonly entorno: EntornoDrones;
   private readonly cercanos = new Set<Visual>();
-  private readonly candidatos: { vis: Visual; d: number }[] = [];
+  private readonly candidatos: Visual[] = [];
   private readonly visuales = new Map<number, Visual>();
   private pendientes: EventoPartida[] = [];
   private partida: Partida | null = null;
@@ -164,7 +187,6 @@ export class VistaReptadores {
   private readonly mInv = new THREE.Matrix4();
   private readonly v = new THREE.Vector3();
   private readonly pie = new THREE.Vector3();
-  private readonly c = new THREE.Color();
   private readonly obj: V3 = [0, 0, 0];
 
   constructor(private readonly vista: Vista, nivel: DatosNivel, efectos?: EfectosDrones) {
@@ -182,6 +204,9 @@ export class VistaReptadores {
     return this.datos !== null;
   }
 
+  /** Milisegundos de cada paso de la carga (`descarga`, `montar`, `lod`). */
+  readonly carga: Record<string, number> = {};
+
   /** Tiempo de juego del último `actualizar`. */
   get ultimoTiempo(): number {
     return this.tiempo;
@@ -190,12 +215,20 @@ export class VistaReptadores {
   /** Descarga el modelo (`base` = carpeta `enemigos/`). Devuelve false si falla (anota el error). */
   async cargar(base: string): Promise<boolean> {
     try {
+      let t0 = performance.now();
       const r = await cargarReptador(base, this.vista.gl);
+      this.carga.descarga = performance.now() - t0;
+      t0 = performance.now();
       this.montar(r.datos, r.escena, r.texturas);
+      this.carga.montar = performance.now() - t0;
+      // el LOD se genera por trozos, cediendo el hilo (ver `crearLod`)
+      await ceder();
+      t0 = performance.now();
       await this.montarLod(r.datos, r.escena, r.texturas);
+      this.carga.lod = performance.now() - t0;
       this.bytes = r.bytes;
-      this.entorno.materiales.push(this.material!, this.lod!.material);
-      this.entorno.mallas.push(...this.mallas, this.lod!.malla);
+      this.entorno.materiales.push(this.completo!.material, this.lod!.material);
+      this.entorno.mallas.push(this.completo!.malla, this.lod!.malla);
       return true;
     } catch (e) {
       this.error = e instanceof Error ? e.message : String(e);
@@ -207,37 +240,22 @@ export class VistaReptadores {
   private montar(datos: DatosReptador, escena: THREE.Group, tex: Parameters<typeof materialReptador>[1]): void {
     this.patas = prepararPatas(datos);
     const esq = new Esqueleto(datos, this.patas);
-    const mat = materialReptador(datos, tex, this.uniformes);
-    // Atributos por instancia compartidos por todas las partes (un búfer cada uno).
-    const nuevo = (tam: number, valor: number[]) => {
-      const a = new THREE.InstancedBufferAttribute(new Float32Array(CAPACIDAD * tam), tam);
-      for (let i = 0; i < CAPACIDAD; i++) for (let k = 0; k < tam; k++) a.array[i * tam + k] = valor[k];
-      a.setUsage(THREE.DynamicDrawUsage);
-      return a;
-    };
-    this.luzA = nuevo(4, [1, 1, 1, 1]);
-    this.luzT = nuevo(4, [1, 1, 1, 1]);
-    this.destelloAttr = nuevo(1, [0]);
     escena.updateMatrixWorld(true);
     let tri = 0;
+    const geos: THREE.BufferGeometry[] = [];
     for (const p of esq.partes) {
       const nodo = escena.getObjectByName(p.nombre) as THREE.Mesh | undefined;
       if (!nodo?.isMesh) throw new Error(`reptador.glb: falta la malla ${p.nombre}`);
       const g = nodo.geometry;
       (nodo.material as THREE.Material).dispose();
-      g.setAttribute('aLuz', p.tipo === 'testigo' ? this.luzT : this.luzA);
-      g.setAttribute('aDestello', this.destelloAttr);
-      const m = new THREE.InstancedMesh(g, mat, CAPACIDAD);
-      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      m.frustumCulled = false; // las instancias se mueven: la esfera de la geometría no vale
-      m.count = 0;
-      m.visible = false;
-      m.name = `reptador_${p.nombre}`;
-      this.mallas.push(m);
-      this.grupo.add(m);
+      geos.push(g);
       tri += (g.index ? g.index.count : g.getAttribute('position').count) / 3;
       this.mats.push(new THREE.Matrix4());
     }
+    const canales = esq.partes.map((p): Canal => (p.tipo === 'testigo' ? 1 : 0));
+    this.completo = new ModeloFundido(geos, canales, CAPACIDAD,
+      (matrices) => materialReptador(datos, tex, this.uniformes, { matrices, nombre: 'reptador' }), 'reptador_completo');
+    this.grupo.add(this.completo.malla);
     this.triangulos = tri;
     // Neutro de cada pie: en su dirección, algo más abierto que el reposo (más zancada posible), y la
     // zancada máxima que permiten los rangos con el cuerpo agazapado al correr.
@@ -255,7 +273,6 @@ export class VistaReptadores {
     });
     // margen: el pie llega a pasarse algo de media zancada (un fotograma a 5 m/s son 8 cm)
     this.zancadaMax = 2 * sMin * 0.72 * ESCALA;
-    this.material = mat;
     this.esqueleto = esq;
     this.datos = datos;
   }
@@ -342,57 +359,88 @@ export class VistaReptadores {
 
   /** Por fotograma, con la cámara ya colocada. `tiempo` en segundos de juego. */
   actualizar(cam: THREE.PerspectiveCamera, tiempo: number): void {
-    const t0 = performance.now();
+    const t0 = perfil.ahora();
     const dt = this.tAnterior === null ? 0 : limitar(tiempo - this.tAnterior, 0, 0.1);
     this.tAnterior = tiempo;
     this.tiempo = tiempo;
-    if (!this.esqueleto || !this.datos) return;
+    if (!this.esqueleto || !this.datos || !this.completo) return;
+    let t = perfil.ahora();
     this.entorno.fotograma(cam, tiempo);
+    B_ENTORNO.sumar(t);
     this.procesar();
     this.sincronizar();
     const ef = this.efectos;
     ef.fotograma(tiempo, dt);
     const st = { desl: 0, err: 0, apoy: 0 };
     this.peor = '';
+    this.hayPeor = false;
     let cercano: Visual | null = null, dCerca = 7;
-    let i = 0;
     const ojoCol = this.datos.materiales.reptador.emisores.ojo;
+    // En calidad baja: todos con el simplificado, sin sombras de contacto ni halos.
+    const bajo = this.vista.calidad() === 'bajo';
+    t = perfil.ahora();
     cam.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.mInv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
-    // Modelo completo para los CERCANOS más próximos en cuadro a menos de DIST_LOD (con la posición
-    // del fotograma anterior: un fotograma de retraso no se nota); el resto, el simplificado.
+    // En cuadro (con la posición de la simulación: la raíz de los que no se animan va atrasada) y
+    // modelo completo para los CERCANOS más próximos a menos de DIST_LOD; el resto, el simplificado.
     this.cercanos.clear();
     this.candidatos.length = 0;
     for (const vis of this.visuales.values()) {
-      this.esfera.center.set(vis.raiz.x, vis.raiz.y + 0.25 * ESCALA, vis.raiz.z);
-      if (!this.frustum.intersectsSphere(this.esfera)) continue;
-      const d = this.esfera.center.distanceTo(cam.position);
-      if (d < DIST_LOD || !this.lod) this.candidatos.push({ vis, d });
+      const d = vis.dron;
+      if (d) this.esfera.center.set(d.pos[0] + vis.aparte[0], d.pos[1] + 0.25 * ESCALA, d.pos[2] + vis.aparte[1]);
+      else this.esfera.center.set(vis.raiz.x, vis.raiz.y + 0.25 * ESCALA, vis.raiz.z);
+      vis.enCuadro = this.frustum.intersectsSphere(this.esfera);
+      vis.dist = this.esfera.center.distanceTo(cam.position);
+      vis.puesto = 1e9;
+      if (vis.enCuadro) this.candidatos.push(vis);
     }
-    this.candidatos.sort((a, b) => a.d - b.d);
-    const maxCerca = this.lod ? CERCANOS : CAPACIDAD;
-    for (let k = 0; k < this.candidatos.length && k < maxCerca; k++) this.cercanos.add(this.candidatos[k].vis);
-    let iLod = 0;
+    // en cuadro, por distancia: su puesto marca el ritmo de la animación (`plan.ts`)
+    this.candidatos.sort(porDistancia);
+    const maxCerca = bajo && this.lod ? 0 : this.lod ? CERCANOS : CAPACIDAD;
+    for (let k = 0, cerca = 0; k < this.candidatos.length; k++) {
+      const vis = this.candidatos[k];
+      // puesto entre todos los drones (de los tres tipos); los cadáveres, entre los de este tipo
+      vis.puesto = vis.dron ? ef.puesto(vis.dron.id, cam, this.partida?.gestor.drones ?? [], tiempo) : k;
+      if (cerca < maxCerca && (vis.dist < DIST_LOD || !this.lod)) { this.cercanos.add(vis); cerca++; }
+    }
+    B_LOD.sumar(t);
+    let i = 0, iLod = 0, k = 0, animados = 0;
+    const n = this.visuales.size;
+    const cuadro = ++this.cuadro;
+    const fTinte = dt > 0 ? 1 - Math.exp(-12 * dt) : 1;
+    this.completo.empezar();
     this.lod?.empezar();
     for (const vis of this.visuales.values()) {
-      this.animar(vis, dt, cam, st);
+      // Animación (a su ritmo: ver `plan.ts`) y luz de la zona (por turnos).
+      const paso = pasoAnimacion(vis.ritmo, dt, vis.enCuadro, vis.dist, vis.puesto);
+      if (paso >= 0) {
+        t = perfil.ahora();
+        this.animar(vis, paso, cam, st);
+        B_ANIMAR.sumar(t);
+        animados++;
+      }
+      if (tocaTinte(k++, n, cuadro)) {
+        t = perfil.ahora();
+        this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, vis.tinteObj);
+        B_LUZ.sumar(t);
+      }
+      vis.tinte.lerp(vis.tinteObj, fTinte);
+      vis.destello *= Math.exp(-dt / 0.07);
       if (vis.muerte === null && this.v.copy(vis.ojoPos).distanceTo(cam.position) < dCerca) { dCerca = this.v.distanceTo(cam.position); cercano = vis; }
-      // fuera de cuadro no se dibuja (se sigue animando)
-      this.esfera.center.set(vis.raiz.x, vis.raiz.y + 0.25 * ESCALA, vis.raiz.z);
-      if (i + iLod >= CAPACIDAD || !this.frustum.intersectsSphere(this.esfera)) continue;
+      // fuera de cuadro no se dibuja (se sigue animando, más despacio)
+      if (i + iLod >= CAPACIDAD || !vis.enCuadro) continue;
+      t = perfil.ahora();
       const tn = vis.tinte;
       if (this.cercanos.has(vis) || !this.lod) {
-        // instancia i del modelo completo
-        for (let j = 0; j < this.mallas.length; j++) this.mallas[j].setMatrixAt(i, this.mats[j]);
-        this.luzA!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.ojo);
-        this.luzT!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.testigo);
-        this.destelloAttr!.setX(i, vis.destello);
+        this.completo.ponerPlano(vis.matrices, tn, vis.pose.ojo, vis.pose.testigo, 1, null, vis.destello);
         i++;
       } else {
-        // fila iLod de la textura: las matrices de las 23 partes
-        this.lod.poner(this.mats, tn, vis.pose.ojo, vis.pose.testigo, 1, null, vis.destello);
+        this.lod.ponerPlano(vis.matrices, tn, vis.pose.ojo, vis.pose.testigo, 1, null, vis.destello);
         iLod++;
       }
+      B_INSTANCIAS.sumar(t);
+      if (bajo) continue;
+      t = perfil.ahora();
       // sombra de contacto (se encoge al hundirse el cadáver)
       const hund = vis.muerte ? limitar((tiempo - vis.muerte.t0 - MUERTE.caida - MUERTE.quieto) / MUERTE.hundir, 0, 1) : 0;
       ef.manchas.poner(vis.raiz.x, vis.raiz.y, vis.raiz.z, 0.36 * ESCALA * (1 - hund));
@@ -402,36 +450,34 @@ export class VistaReptadores {
       const cara = vis.ojoDir.dot(this.v.divideScalar(Math.max(dist, 1e-4)));
       const f = THREE.MathUtils.smoothstep(cara, -0.15, 0.6) * vis.pose.ojo * this.factorHalo;
       ef.halos.poner(vis.ojoPos, ojoCol[0] * f, ojoCol[1] * f + 0.004 * f, ojoCol[2] * f, 0.035 * ESCALA);
+      B_EFECTOS.sumar(t);
     }
+    B_ANIMADOS.anadir(animados);
     this.enCuadro = i + iLod;
-    this.cuentaLod = { cerca: i, lejos: iLod };
+    this.cuentaLod.cerca = i;
+    this.cuentaLod.lejos = iLod;
+    t = perfil.ahora();
+    this.completo.terminar();
     this.lod?.terminar();
-    for (const m of this.mallas) {
-      m.count = i;
-      m.visible = i > 0;
-      if (i > 0) m.instanceMatrix.needsUpdate = true;
-    }
-    if (i > 0) {
-      this.luzA!.needsUpdate = true;
-      this.luzT!.needsUpdate = true;
-      this.destelloAttr!.needsUpdate = true;
-    }
+    B_INSTANCIAS.sumar(t);
+    t = perfil.ahora();
     ef.terminar();
+    B_EFECTOS.sumar(t);
     // Resplandor rojo del ojo del dron más cercano (solo en calidad alta), en la luz compartida: si el
     // fogonazo la tiene en este fotograma, se queda sin ella (la escena nunca pasa de 3 luces).
     this.intensidadRoja = 0;
     if (cercano && this.vista.calidad() === 'alto') {
       // por delante del ojo: tiñe el suelo y las paredes sin quemar las patas del propio dron
       this.v.copy(cercano.ojoPos).addScaledVector(cercano.ojoDir, 0.35 * ESCALA);
-      const k = this.factorLuzRoja * cercano.pose.ojo;
-      if (this.compartida.pedir('reptador', this.v, COLOR_OJO, k, ALCANCE_OJO)) this.intensidadRoja = k;
+      const kr = this.factorLuzRoja * cercano.pose.ojo;
+      if (this.compartida.pedir('reptador', this.v, COLOR_OJO, kr, ALCANCE_OJO)) this.intensidadRoja = kr;
     }
-    const ms = performance.now() - t0;
-    const llamadas = (i > 0 ? this.mallas.length : 0) + (iLod > 0 ? 1 : 0) + (i + iLod > 0 ? 2 : 0) + (ef.chispas.cuantas > 0 ? 1 : 0);
-    this.ultimo = {
-      deslizamiento: st.desl, errorPies: st.err, apoyados: st.apoy, ms,
-      msMedia: this.ultimo.msMedia ? this.ultimo.msMedia * 0.9 + ms * 0.1 : ms, llamadas,
-    };
+    const ms = perfil.ahora() - t0;
+    B_DRONES.anadir(ms);
+    const llamadas = (i > 0 ? 1 : 0) + (iLod > 0 ? 1 : 0) + (!bajo && i + iLod > 0 ? 2 : 0) + (ef.chispas.cuantas > 0 ? 1 : 0);
+    const u = this.ultimo;
+    u.deslizamiento = st.desl; u.errorPies = st.err; u.apoyados = st.apoy; u.ms = ms;
+    u.msMedia = u.msMedia ? u.msMedia * 0.9 + ms * 0.1 : ms; u.llamadas = llamadas;
   }
 
   /** Crea, actualiza y retira los visuales a partir de los drones de la simulación. */
@@ -450,7 +496,8 @@ export class VistaReptadores {
         if (d.estado === 'morir') this.morir(vis);
       }
     }
-    for (const [id, vis] of this.visuales) {
+    for (const vis of this.visuales.values()) {
+      const id = vis.id;
       const visto = vis.marca === marca;
       if ((!vis.muerte && !visto) || (vis.muerte && this.tiempo - vis.muerte.t0 > DURACION_MUERTE)) {
         this.visuales.delete(id);
@@ -475,7 +522,8 @@ export class VistaReptadores {
       semilla: (id * 7.31) % 97,
       raiz: { x: pos[0], y: pos[1], z: pos[2], yaw },
       aparte: [0, 0],
-      posPrev: null,
+      posPrev: [0, 0],
+      hayPrev: false,
       vel: [0, 0],
       velEscalar: 0,
       yawPrev: yaw,
@@ -499,9 +547,16 @@ export class VistaReptadores {
       ojoDir: new THREE.Vector3(0, 0, -1),
       edad: 0,
       marca: this.marca,
+      ritmo: nuevoRitmo(id),
+      matrices: new Float32Array(PARTES * 16),
+      tinteObj: new THREE.Color(1, 1, 1),
+      enCuadro: false,
+      dist: 0,
+      puesto: 0,
     };
     marcha.colocar(vis.raiz);
     this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, vis.tinte);
+    vis.tinteObj.copy(vis.tinte);
     this.visuales.set(id, vis);
     return vis;
   }
@@ -528,7 +583,7 @@ export class VistaReptadores {
       vis.aparte[1] = suavizar(vis.aparte[1], p[2] - d.pos[2], dt, 10);
       const x = d.pos[0] + vis.aparte[0], z = d.pos[2] + vis.aparte[1];
       const r = vis.raiz;
-      if (vis.posPrev && dt > 0) {
+      if (vis.hayPrev && dt > 0) {
         const vx = (x - vis.posPrev[0]) / dt, vz = (z - vis.posPrev[1]) / dt;
         if (Math.hypot(vx, vz) > 20) {
           // teletransporte: nada de zancadas de varios metros
@@ -539,7 +594,7 @@ export class VistaReptadores {
           vis.vel[1] = suavizar(vis.vel[1], vz, dt, 30);
         }
       }
-      vis.posPrev = [x, z];
+      vis.posPrev[0] = x; vis.posPrev[1] = z; vis.hayPrev = true;
       r.x = x; r.y = d.pos[1]; r.z = z;
       // Gira hacia donde mira la simulación, sin saltos.
       // (con la velocidad de giro limitada: los pies tienen que poder seguirle)
@@ -606,7 +661,6 @@ export class VistaReptadores {
     pose.cuerpo.alabeo += vis.sacAlabeo.paso(dt);
     pose.cuerpo.cabeceo += vis.sacCabeceo.paso(dt);
     pose.cuerpo.z += vis.sacEmpuje.paso(dt);
-    vis.destello *= Math.exp(-dt / 0.07);
 
     // Matrices de raíz y cuerpo.
     esq.raiz(vis.raiz.x, vis.raiz.y, vis.raiz.z, vis.raiz.yaw, ESCALA, this.mRaiz);
@@ -635,14 +689,16 @@ export class VistaReptadores {
 
     // Patas: IK hacia los pies de la marcha, o encogidas al morir.
     const e = limitar(pose.encogido, 0, 1);
+    const tIk = perfil.ahora();
     if (!vis.muerte) {
+      const a = this.angIk;
       for (let i = 0; i < this.patas.length; i++) {
         const pp = vis.marcha.pies[i].pos;
         this.pie.set(pp[0], pp[1], pp[2]).applyMatrix4(this.mInv);
         this.obj[0] = this.pie.x; this.obj[1] = this.pie.y; this.obj[2] = this.pie.z;
-        const a = resolverPata(this.patas[i], this.obj);
+        resolverPata(this.patas[i], this.obj, 0, a);
         // si el pie apoyado se está quedando sin alcance (pose, giro brusco), que dé un paso
-        if (vis.marcha.pies[i].apoyado && e < 0.01 && (!a.alcanzado || !resolverPata(this.patas[i], this.obj, 4 * GRAD).alcanzado)) vis.marcha.pedirPaso(i);
+        if (vis.marcha.pies[i].apoyado && e < 0.01 && (!a.alcanzado || !holgado(this.patas[i], a, 4 * GRAD))) vis.marcha.pedirPaso(i);
         const g = vis.ang[i];
         g.guinada = a.guinada * (1 - e);
         g.femur = a.femur + (PATA_ENCOGIDA.femur - a.femur) * e;
@@ -659,7 +715,11 @@ export class VistaReptadores {
         g.tibia = b.tibia + (PATA_ENCOGIDA.tibia - b.tibia) * e;
       }
     }
+    B_IK.sumar(tIk);
+    const tM = perfil.ahora();
     esq.componerPose(this.mCuerpo, pose, vis.ang, this.mats);
+    for (let j = 0; j < PARTES; j++) vis.matrices.set(this.mats[j].elements, j * 16);
+    B_MATRICES.sumar(tM);
 
     // Comprobación de los pies (para `window.lab`): un pie apoyado no debe moverse.
     for (let i = 0; i < this.patas.length; i++) {
@@ -669,18 +729,16 @@ export class VistaReptadores {
         st.apoy++;
         const pp = vis.marcha.pies[i].pos;
         const err = Math.hypot(this.pie.x - pp[0], this.pie.y - pp[1], this.pie.z - pp[2]);
-        if (err > st.err) { st.err = err; this.peor = `${vis.id}:${vis.estado}:pata${i}:v=${vis.velEscalar.toFixed(1)}:giro=${vis.giro.toFixed(1)}:golpe=${(this.tiempo - vis.tGolpe).toFixed(2)}`; }
+        // (el texto del peor pie se compone solo cuando se pide, en `estado`)
+        if (err > st.err) { st.err = err; const q = this.peorDatos; q.id = vis.id; q.estado = vis.estado; q.pata = i; q.v = vis.velEscalar; q.giro = vis.giro; q.golpe = this.tiempo - vis.tGolpe; this.hayPeor = true; }
         if (vis.apoyadosPrev[i]) st.desl = Math.max(st.desl, this.pie.distanceTo(vis.piesPrev[i]));
       }
       vis.piesPrev[i].copy(this.pie);
       vis.apoyadosPrev[i] = apoyado;
     }
     esq.ojoMundo(this.mats, vis.ojoPos, vis.ojoDir);
-
-    // Luz de la zona.
-    this.entorno.tinte(vis.raiz.x, vis.raiz.y, vis.raiz.z, this.c);
-    vis.tinte.lerp(this.c, dt > 0 ? 1 - Math.exp(-12 * dt) : 1);
   }
+  private readonly angIk: AngulosPata = { guinada: 0, femur: 0, tibia: 0, alcanzado: true };
 
   // ───────────────────────────── lab ─────────────────────────────
 
@@ -708,6 +766,8 @@ export class VistaReptadores {
   private factorLuzRoja = 0.3;
   /** Descripción del pie peor colocado del último fotograma (para depurar). */
   private peor = '';
+  private readonly peorDatos = { id: 0, estado: '', pata: 0, v: 0, giro: 0, golpe: 0 };
+  private hayPeor = false;
 
   private factorHalo = 0.85;
 
@@ -735,11 +795,13 @@ export class VistaReptadores {
       dibujados: Math.min(CAPACIDAD, this.visuales.size),
       enCuadro: this.enCuadro,
       cadaveres: cad,
-      partes: this.mallas.length,
+      partes: this.esqueleto?.partes.length ?? 0,
       llamadas: u.llamadas,
       deslizamiento: u.deslizamiento,
       errorPies: u.errorPies,
-      peorPie: this.peor,
+      peorPie: this.hayPeor
+        ? `${this.peorDatos.id}:${this.peorDatos.estado}:pata${this.peorDatos.pata}:v=${this.peorDatos.v.toFixed(1)}:giro=${this.peorDatos.giro.toFixed(1)}:golpe=${this.peorDatos.golpe.toFixed(2)}`
+        : this.peor,
       apoyados: u.apoyados,
       ms: u.ms,
       msMedia: u.msMedia,
@@ -753,6 +815,7 @@ export class VistaReptadores {
       bytes: this.bytes,
       triangulos: this.triangulos,
       drones,
+      carga: { ...this.carga },
     };
   }
 }

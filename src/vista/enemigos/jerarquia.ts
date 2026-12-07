@@ -88,6 +88,13 @@ export class Jerarquia<P extends NodoJerarquia = NodoJerarquia> {
     return out.copy(pt.pos).applyMatrix4(mats[pt.parte]);
   }
 
+  /** Parte a la que va pegado un punto del JSON y su posición relativa a ella. */
+  infoPunto(nombre: string): { parte: number; pos: THREE.Vector3 } {
+    const pt = this.puntos.get(nombre);
+    if (!pt) throw new Error(`punto desconocido: ${nombre}`);
+    return pt;
+  }
+
   /** Posición del punto relativa a su parte (sin transformar). */
   puntoLocal(nombre: string): THREE.Vector3 {
     const pt = this.puntos.get(nombre);

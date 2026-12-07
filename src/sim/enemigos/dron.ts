@@ -30,6 +30,11 @@ export interface ContextoDron {
   readonly azar: Azar;
   /** Todos los huecos del gestor (para separarse); se ignoran los que no ocupan sitio. */
   readonly drones: readonly Dron[];
+  /**
+   * Opcional: los que ocupaban sitio al empezar el paso, en el orden de `drones` (más corto de
+   * recorrer; hay que seguir mirando `ocupa`).
+   */
+  readonly ocupantes?: readonly Dron[];
   readonly proyectiles: Proyectiles;
   /** Rejilla y flujo para agentes de ese radio (una por radio distinto). */
   navegacion(radio: number): Navegacion;
@@ -63,13 +68,13 @@ export abstract class Dron implements Objetivo {
   protected eventos: ColaEventos<EventoEnemigo> | null = null;
   protected readonly tmpDir: [number, number] = [0, 0];
 
+  /** Radio del cuerpo, m (el de sus datos; se guarda aparte porque se lee muchísimo al separarse). */
+  readonly radio: number;
+
   constructor(tipo: TipoEnemigo) {
     this.tipo = tipo;
     this.datos = ENEMIGOS[tipo];
-  }
-
-  get radio(): number {
-    return this.datos.radio;
+    this.radio = this.datos.radio;
   }
   /** Cuenta como objetivo mientras no esté muriendo ni libre. */
   get vivo(): boolean {
@@ -210,11 +215,15 @@ export abstract class Dron implements Objetivo {
     const d = this.datos;
     let sx = 0;
     let sz = 0;
-    for (const o of ctx.drones) {
+    const lista = ctx.ocupantes ?? ctx.drones;
+    const p = this.pos;
+    const ra = this.radio, sep = d.separacion * 2;
+    for (let i = 0; i < lista.length; i++) {
+      const o = lista[i];
       if (o === this || !o.ocupa) continue;
-      const ex = this.pos[0] - o.pos[0];
-      const ez = this.pos[2] - o.pos[2];
-      const R = this.radio + o.radio + d.separacion * 2 + 0.25;
+      const ex = p[0] - o.pos[0];
+      const ez = p[2] - o.pos[2];
+      const R = ra + o.radio + sep + 0.25;
       const q = ex * ex + ez * ez;
       if (q >= R * R || q < 1e-12) continue;
       const dist = Math.sqrt(q);

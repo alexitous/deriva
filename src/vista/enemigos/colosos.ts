@@ -142,6 +142,7 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
     this.zancadaMax = 2 * s * 0.72;
     this.calcularGolpe(jer);
     this.calcularRodillas(jer);
+    this.iPiernas = ['i', 'd'].map((l) => [jer.i(`pierna_${l}_muslo`), jer.i(`pierna_${l}_tibia`), jer.i(`pierna_${l}_pie`)]);
   }
 
   /** Matrices de una pose de prueba con la raíz en el origen (para medir en la carga). */
@@ -285,8 +286,8 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
   protected override halosExtra(vis: VisualColoso, cam: THREE.Camera): void {
     // resplandor del núcleo, solo desde detrás (está abierto hacia +z)
     const jer = this.jer!;
-    jer.punto('nucleo_centro', this.mats, this.w);
-    this.v.set(0, 0, 1).transformDirection(this.mats[jer.i('torso')]);
+    this.puntoDron(vis, 'nucleo_centro', this.w);
+    this.v.set(0, 0, 1).transformDirection(this.matrizDron(vis, jer.i('torso')));
     const hacia = this.pie.copy(cam.position).sub(this.w).normalize();
     const f = THREE.MathUtils.smoothstep(this.v.dot(hacia), -0.1, 0.6) * vis.emis.extra * 0.06;
     const col = this.cn.setRGB(0.3, 0.66, 1).multiply(vis.emiCol ?? BLANCO);
@@ -299,10 +300,12 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
     const d = vis.dron;
     jer.reiniciar();
     vis.edad += dt;
-    const c = { x: 0, y: 0, z: 0, cabeceo: 0, alabeo: 0 };
+    const c = this.c0;
+    c.x = c.y = c.z = c.cabeceo = c.alabeo = 0;
     const bI = vis.brazos[0], bD = vis.brazos[1];
-    const brazoI: PoseBrazo = { elev: 0, abre: 0, codo: 0, mun: 0 };
-    const brazoD: PoseBrazo = { elev: 0, abre: 0, codo: 0, mun: 0 };
+    const brazoI = this.brazoI0, brazoD = this.brazoD0;
+    brazoI.elev = brazoI.abre = brazoI.codo = brazoI.mun = 0;
+    brazoD.elev = brazoD.abre = brazoD.codo = brazoD.mun = 0;
     let ojo = brilloOjo(t, vis.semilla);
     let test = testigo(t, vis.semilla, d?.estado === 'aturdido');
     let mira = false;
@@ -484,7 +487,8 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
     jer.rot[jer.i('cabeza')].setFromAxisAngle(Y, vis.cabeza.guinada).multiply(this.q2.setFromAxisAngle(X, vis.cabeza.cabeceo));
 
     // Brazos (suavizados: pesan), salvo la caída de la maza, que va a la velocidad del golpe.
-    for (const [b, o] of [[bI, brazoI], [bD, brazoD]] as const) {
+    for (let k = 0; k < 2; k++) {
+      const b = k === 0 ? bI : bD, o = k === 0 ? brazoI : brazoD;
       b.elev = suavizar(b.elev, limitar(o.elev, -45 * GRAD, 130 * GRAD), dt, tasaBrazos);
       b.codo = suavizar(b.codo, limitar(o.codo, -25 * GRAD, 95 * GRAD), dt, tasaBrazos);
       b.abre = suavizar(b.abre, o.abre, dt, 8);
@@ -501,11 +505,11 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
     for (let i = 0; i < 2; i++) {
       const p = this.piernas[i];
       const a = vis.piernas[i];
-      const lado = i === 0 ? 'i' : 'd';
       if (!vis.muerte) {
         const pp = vis.marcha.pies[i].pos;
         this.pie.set(pp[0], pp[1], pp[2]).applyMatrix4(this.mInv);
-        const obj: V3 = [this.pie.x, this.pie.y, this.pie.z];
+        const obj = this.obj;
+        obj[0] = this.pie.x; obj[1] = this.pie.y; obj[2] = this.pie.z;
         const s = resolverApoyo(p, obj, vis.torsoCab);
         if (vis.marcha.pies[i].apoyado && (!s.alcanzado || !resolverApoyo(p, obj, vis.torsoCab, 1 * GRAD).alcanzado)) vis.marcha.pedirPaso(i);
         // en el aire la puntera se levanta un poco al despegar y baja antes de posarse
@@ -522,9 +526,10 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
         tobillo += (-10 * GRAD - tobillo) * rodillas;
         separacion *= 1 - rodillas;
       }
-      jer.rot[jer.i(`pierna_${lado}_muslo`)].setFromAxisAngle(Z, separacion).multiply(this.q2.setFromAxisAngle(X, cadera));
-      jer.rot[jer.i(`pierna_${lado}_tibia`)].setFromAxisAngle(X, rodilla);
-      jer.rot[jer.i(`pierna_${lado}_pie`)].setFromAxisAngle(X, tobillo);
+      const ip = this.iPiernas[i];
+      jer.rot[ip[0]].setFromAxisAngle(Z, separacion).multiply(this.q2.setFromAxisAngle(X, cadera));
+      jer.rot[ip[1]].setFromAxisAngle(X, rodilla);
+      jer.rot[ip[2]].setFromAxisAngle(X, tobillo);
     }
     jer.componer(this.mRaiz, this.mats);
 
@@ -539,8 +544,13 @@ export class VistaColosos extends VistaDronesBase<VisualColoso, DatosColoso> {
     vis.emis.testigo = test;
     vis.emis.extra = Math.max(0, nucleo);
     vis.emiCol = (vis.emiCol ?? new THREE.Color()).copy(BLANCO).lerp(NARANJA, vis.naranja);
-    this.luzZona(vis, dt);
   }
+  private readonly c0 = { x: 0, y: 0, z: 0, cabeceo: 0, alabeo: 0 };
+  private readonly brazoI0: PoseBrazo = { elev: 0, abre: 0, codo: 0, mun: 0 };
+  private readonly brazoD0: PoseBrazo = { elev: 0, abre: 0, codo: 0, mun: 0 };
+  private readonly obj: V3 = [0, 0, 0];
+  /** Índices de muslo, tibia y pie de cada pierna. */
+  private iPiernas: [number, number, number][] = [];
 
   estado(): EstadoColosos {
     const drones: EstadoColosos['drones'] = [];
