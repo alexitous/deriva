@@ -4,6 +4,7 @@ import type { Jugador } from './jugador/jugador';
 import type { Vista } from './vista/vista';
 import type { NivelCalidad } from './vista/calidad';
 import type { EstadoNivel } from './vista/nivel';
+import type { EstadoArmaVista } from './vista/arma';
 import type { CombateMontado, ResumenPartida } from './juego/montaje';
 import type { ArmaId } from './sim/datos/armas';
 import type { TipoEnemigo } from './sim/datos/enemigos';
@@ -71,6 +72,8 @@ export interface Lab {
   apuntarA(x: number, y: number, z: number): { yaw: number; pitch: number };
   /** Pausa (true) o reanuda (false) la partida. */
   pausar(on: boolean): ResumenPartida;
+  /** Arma en primera persona: carga, encuadre, retroceso, fogonazo, recarga, contador y luz. */
+  armaVista(): EstadoArmaVista & { llamadas: number; triangulosDibujados: number };
 }
 
 declare global {
@@ -191,6 +194,10 @@ export function instalarLab(d: Deps): void {
     pausar(on) {
       d.combate.pausar(on);
       return d.combate.resumen();
+    },
+    armaVista() {
+      const i = d.vista.info();
+      return { ...d.combate.armaVista.estado(), llamadas: i.llamadasArma, triangulosDibujados: i.triangulosArma };
     },
   };
 }

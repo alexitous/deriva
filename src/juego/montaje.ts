@@ -8,6 +8,7 @@ import type { Ajustes } from '../entrada/sensibilidad';
 import type { Jugador } from '../jugador/jugador';
 import type { Vista } from '../vista/vista';
 import { VistaProvisional } from '../vista/provisional';
+import { VistaArma } from '../vista/arma';
 import { Hud } from '../interfaz/hud';
 import { Pantallas } from '../interfaz/pantallas';
 import { ARMAS_ORDEN, type ArmaId } from '../sim/datos/armas';
@@ -74,6 +75,11 @@ export function instalarCombate(d: DepsCombate) {
   const provisional = new VistaProvisional();
   d.vista.anadir(provisional.grupo);
   d.vista.alDibujar((cam, t) => provisional.actualizar(cam, t));
+  // Arma en primera persona (H1.2b): su fogonazo sustituye al provisional, que se saca de la vista.
+  const arma = new VistaArma(d.vista, d.datos, d.jugador);
+  provisional.grupo.getObjectByName('fogonazo')?.layers.set(31);
+  d.vista.alDibujar((cam, t) => arma.actualizar(cam, t));
+  void arma.cargar(import.meta.env.BASE_URL + 'armas/');
   const hud = new Hud();
   const raton = () => !d.tactil && !d.captura;
   const bloquear = () => { if (raton() && document.pointerLockElement !== d.lienzo) d.lienzo.requestPointerLock?.(); };
@@ -85,6 +91,7 @@ export function instalarCombate(d: DepsCombate) {
     juego.empezar(op);
     hud.limpiar();
     provisional.limpiar();
+    arma.limpiar();
   }
   function pausar(on: boolean): void {
     juego.pausar(on);
@@ -123,6 +130,8 @@ export function instalarCombate(d: DepsCombate) {
   return {
     juego,
     provisional,
+    /** Arma en primera persona. */
+    armaVista: arma,
     /** Órdenes de combate (gatillo, recarga, arma). */
     controles: d.combate,
     /** Ayuda de puntería: factor de la velocidad de giro táctil. */
@@ -140,6 +149,7 @@ export function instalarCombate(d: DepsCombate) {
     dibujar(tiempo: number): void {
       const ev = juego.vaciarEventos();
       provisional.recibir(juego.partida, ev);
+      arma.recibir(juego.partida, ev);
       hud.actualizar(juego, ev, tiempo, provisional.escalaMira, d.jugador.vel > UMBRAL_MOVIENDOSE);
       if (juego.fase !== faseAnterior) {
         if (juego.fase === 'fin') { soltarPuntero(); d.combate.soltarTodo(); }
@@ -157,6 +167,8 @@ export function instalarCombate(d: DepsCombate) {
       hud.limpiar();
       provisional.recibir(null, []);
       provisional.limpiar();
+      arma.recibir(null, []);
+      arma.limpiar();
       pantallas.actualizar();
     },
 

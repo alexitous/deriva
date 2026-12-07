@@ -463,6 +463,126 @@ await shot('combate');
 check('combate: sin errores de consola', errores.length === errAntes, errores.slice(errAntes).join(' | '));
 await ev(() => { lab.disparar(false); lab.reset(); });
 
+// ───────────────────────── Arma en primera persona (H1.2b) ─────────────────────────
+// Página propia a 844 × 390 con `?shot` (sin interfaz) para que las capturas muestren solo el arma.
+const errArma = errores.length;
+const arm = await browser.newPage({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1 });
+arm.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`arma ${m.type()}: ${m.text()}`); });
+arm.on('pageerror', (e) => errores.push('arma ' + String(e)));
+arm.on('requestfailed', (r) => errores.push('arma petición fallida: ' + r.url()));
+await arm.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
+await arm.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+await arm.waitForFunction('lab.armaVista().cargado || lab.armaVista().error', null, { timeout: 120000 });
+const shotArma = (nombre) => arm.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 120000 });
+const AV = (fn, arg) => arm.evaluate(fn, arg);
+let av = await AV(() => lab.armaVista());
+check('arma: el fusil carga con sus texturas', av.cargado && !av.error, `tris=${av.triangulos} descarga=${(av.bytes / 1e6).toFixed(2)} MB ${av.error ?? ''}`);
+
+// A1. Encuadre: abajo a la derecha, cortado solo por los bordes derecho e inferior.
+const enCuadro = (p) => p.x0 > 0.45 && p.x0 < 0.8 && p.y0 > 0.1 && p.y0 < 0.6 && p.x1 > 0.95 && p.y1 > 0.95;
+av = await AV(() => { lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.teleport(0.3, 0, -2.5); lab.look(0, -0.05); lab.step(1 / 60, 60); return { ...lab.armaVista(), st: lab.state(), pa: lab.partida() }; });
+const fmt = (p) => `x ${p.x0.toFixed(2)}-${p.x1.toFixed(2)} y ${p.y0.toFixed(2)}-${p.y1.toFixed(2)}`;
+check('arma: aparece dentro del encuadre, abajo a la derecha', av.visible && av.fase === 'normal' && enCuadro(av.pantalla), fmt(av.pantalla));
+check('arma: el contador muestra la munición del cargador', av.contador === String(av.pa.cargador), `«${av.contador}» cargador=${av.pa.cargador}`);
+check('arma: presupuesto con el arma (< 100 llamadas, < 300.000 triángulos)', av.st.drawCalls < 100 && av.st.triangulos < 300000,
+  `total ${av.st.drawCalls} llamadas / ${av.st.triangulos} tri; arma ${av.llamadas} llamadas / ${av.triangulosDibujados} tri`);
+await shotArma('arma');
+for (const [w, h] of [[1280, 720], [1600, 600], [1024, 768]]) {
+  await arm.setViewportSize({ width: w, height: h });
+  // el evento resize llega después: se espera a que el lienzo tenga el tamaño nuevo
+  await arm.waitForFunction(([w, h]) => innerWidth === w && innerHeight === h, [w, h]);
+  await arm.waitForTimeout(1000);
+  // con swiftshader el evento resize a veces llega antes de que cambie el diseño: se repite a mano
+  const p = await AV(() => { dispatchEvent(new Event('resize')); lab.step(1 / 60, 2); const c = document.getElementById('lienzo'); return { ...lab.armaVista().pantalla, lienzo: `${c.width}×${c.height}` }; });
+  // más ancha que 16:9 la boca se acerca al centro; más estrecha, el arma baja
+  const asp = w / h, forma = asp > 1.8 ? p.x0 > 0.55 : asp < 1.75 ? p.y0 > 0.35 : Math.abs(p.x0 - 0.51) < 0.03 && Math.abs(p.y0 - 0.29) < 0.03;
+  check(`arma: encuadre correcto en ${w} × ${h}`, enCuadro(p) && forma, `${fmt(p)} lienzo ${p.lienzo}`);
+}
+await arm.setViewportSize({ width: 844, height: 390 });
+await arm.waitForFunction(() => innerWidth === 844 && innerHeight === 390);
+await arm.waitForTimeout(1000);
+await AV(() => { dispatchEvent(new Event('resize')); lab.step(1 / 60, 1); });
+// La primera captura tras cambiar el tamaño de la ventana sale negra con swiftshader: se tira una.
+await arm.screenshot({ timeout: 120000 });
+
+// A2. Disparo: retroceso, fogonazo (dos fotogramas), luz y pulso del núcleo.
+av = await AV(() => { lab.step(1 / 60, 30); lab.disparar(true); lab.step(1 / 60, 1); return lab.armaVista(); });
+check('arma: disparar produce retroceso', av.retroceso.pos > 0.005 && av.retroceso.giro > 0.005, `pos=${av.retroceso.pos.toFixed(3)} m giro=${av.retroceso.giro.toFixed(3)} rad`);
+check('arma: fogonazo, luz del fogonazo y pulso del núcleo', av.fogonazo && av.luzFogonazo > 0 && av.pulso > 1.5 && av.gatillo > 0.5, `luz=${av.luzFogonazo} pulso=${av.pulso.toFixed(2)} gatillo=${av.gatillo.toFixed(2)}`);
+await shotArma('arma_disparo');
+let fz = await AV(() => { lab.disparar(false); lab.step(1 / 60, 1); const a = lab.armaVista().fogonazo; lab.step(1 / 60, 1); return [a, lab.armaVista().fogonazo]; });
+check('arma: el fogonazo dura dos fotogramas', fz[0] && !fz[1], JSON.stringify(fz));
+fz = await AV(() => {
+  const pico = (n, mantener) => { let m = 0; lab.disparar(true); for (let i = 0; i < n; i++) { lab.step(1 / 60, 1); if (!mantener) lab.disparar(false); m = Math.max(m, lab.armaVista().retroceso.giro); } lab.disparar(false); return m; };
+  lab.step(1 / 60, 90);
+  const uno = pico(30, false);
+  lab.step(1 / 60, 90);
+  const rafaga = pico(40, true);
+  lab.step(1 / 60, 120);
+  const r0 = lab.armaVista().contadorRepintados;
+  lab.step(1 / 60, 30);
+  return { uno, rafaga, repintados: lab.armaVista().contadorRepintados - r0, contador: lab.armaVista().contador, cargador: lab.partida().cargador, giro: lab.armaVista().retroceso.giro };
+});
+check('arma: el retroceso se acumula en ráfaga y vuelve a su sitio', fz.rafaga > fz.uno * 1.3 && fz.giro < 0.003, `uno=${fz.uno.toFixed(3)} ráfaga=${fz.rafaga.toFixed(3)} reposo=${fz.giro.toFixed(4)}`);
+check('arma: el contador sigue la munición y no se repinta en cada fotograma', fz.contador === String(fz.cargador) && fz.repintados === 0, `«${fz.contador}» cargador=${fz.cargador} repintados=${fz.repintados}`);
+
+// A3. Recarga: el cargador sale y vuelve a su sitio, sincronizada con la simulación.
+av = await AV(() => { lab.recargar(); lab.step(1 / 60, 40); return { ...lab.armaVista(), pa: lab.partida() }; });
+check('arma: recargar saca el cargador', av.fase === 'recarga' && av.pa.recargando && av.cargador > 0.1, `fase=${av.fase} p=${av.progreso.toFixed(2)} cargador=${av.cargador.toFixed(3)} m`);
+await shotArma('arma_recarga');
+av = await AV(() => { lab.step(1 / 60, 8); const a = lab.armaVista(); lab.step(1 / 60, 30); const b = lab.armaVista(); lab.step(1 / 60, 50); return [a, b, { ...lab.armaVista(), pa: lab.partida() }]; });
+check('arma: mete el cargador nuevo y tira de la palanca', av[0].cargadorVisible === false || av[1].palanca > 0.3 || av[1].cargador > 0, `p=${av[0].progreso.toFixed(2)} visible=${av[0].cargadorVisible} palanca=${av[1].palanca.toFixed(2)}`);
+const fin = av[2];
+check('arma: tras la recarga el cargador vuelve a su sitio', fin.fase === 'normal' && fin.cargador < 1e-6 && fin.cargadorVisible && fin.contador === String(fin.pa.cargador) && fin.pa.cargador === 45,
+  `fase=${fin.fase} cargador=${fin.cargador} «${fin.contador}»`);
+
+// A4. Poca munición: contador rojo.
+av = await AV(() => { lab.disparar(true); for (let i = 0; i < 400 && lab.partida().cargador > 8; i++) lab.step(1 / 60, 1, false); lab.disparar(false); lab.step(1 / 60, 1); return { ...lab.armaVista(), pa: lab.partida() }; });
+check('arma: con poca munición el contador se pone rojo', av.contadorRojo && av.contador === String(av.pa.cargador).padStart(2, '0'), `«${av.contador}» rojo=${av.contadorRojo}`);
+
+// A5. Cambio de arma: baja y sube; la pistola (sin modelo) muestra el fusil.
+// (como en el juego, un fotograma dibujado por paso: el evento de cambio no lleva hora)
+av = await AV(() => { lab.arma(1); for (let i = 0; i < 10; i++) lab.step(1 / 60, 1); return lab.armaVista(); });
+check('arma: el cambio de arma baja el arma', av.fase === 'cambio' && av.pose.y < -0.05, `fase=${av.fase} y=${av.pose.y.toFixed(3)}`);
+av = await AV(() => { lab.step(1 / 60, 40); return lab.armaVista(); });
+check('arma: con la pistola se sigue viendo un arma (el fusil)', av.arma === 'pistola' && av.fase === 'normal' && av.visible && enCuadro(av.pantalla), `${av.arma} ${fmt(av.pantalla)}`);
+await AV(() => { lab.arma(2); lab.step(1 / 60, 60); });
+
+// A6. Pared delante: el arma se recoge.
+av = await AV(() => { lab.teleport(-0.9, 0, -6); lab.look(Math.PI / 2, 0); lab.step(1 / 60, 40); return lab.armaVista(); });
+check('arma: pegada a la pared se recoge', av.pared > 0.3, `pared=${av.pared.toFixed(2)} a ${av.distanciaPared?.toFixed(2)} m`);
+
+// A7. Luz de la zona: zona más oscura del pasillo (más oscura que la del centro) y roja junto a la baliza.
+// Se recorre hasta 2,5 m de la puerta del fondo: más cerca el arma se recoge contra ella.
+const luces = await AV(() => {
+  const r = [];
+  for (let z = -3.5; z >= -13; z -= 0.5) { lab.teleport(0, 0, z); lab.look(0, -0.05); lab.step(1 / 60, 1); lab.step(1 / 60, 60, false); lab.step(1 / 60, 1); r.push([z, lab.armaVista().luz, lab.armaVista().tinte]); }
+  return r;
+});
+const masOscura = luces.reduce((a, b) => (b[1] < a[1] ? b : a));
+const masClara = luces.reduce((a, b) => (b[1] > a[1] ? b : a));
+av = await AV((z) => { lab.teleport(0, 0, z); lab.look(0, -0.05); lab.step(1 / 60, 90); return lab.armaVista(); }, masOscura[0]);
+check('arma: se oscurece en la penumbra del pasillo', masOscura[1] < masClara[1] * 0.7, `z=${masOscura[0]} luz=${masOscura[1].toFixed(2)} (z=${masClara[0]}: ${masClara[1].toFixed(2)})`);
+const roja = luces[luces.length - 1][2];
+check('arma: se tiñe de rojo junto a la baliza', roja[0] > roja[1] * 1.2, `tinte=${roja.map((x) => x.toFixed(2)).join(',')}`);
+await shotArma('arma_oscuro');
+
+// A8. Calidad baja: sin luz de fogonazo ni reflejos de sonda; el arma sigue ahí.
+av = await AV(() => { lab.calidad('bajo'); lab.teleport(0.3, 0, -2.5); lab.look(0, -0.05); lab.step(1 / 60, 30); lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false); return { ...lab.armaVista(), st: lab.state() }; });
+check('arma: en calidad baja sin luz de fogonazo ni reflejos', !av.reflejos && !av.luzFogonazoActiva && av.visible && av.fogonazo, `reflejos=${av.reflejos} luz=${av.luzFogonazoActiva} llamadas=${av.st.drawCalls} (arma ${av.llamadas})`);
+av = await AV(() => { lab.calidad('alto'); lab.step(1 / 60, 2); return lab.armaVista(); });
+check('arma: en calidad alta con reflejos de la sonda y luz de fogonazo', av.reflejos && av.luzFogonazoActiva, `sonda=${av.sonda}`);
+
+// A9. Presupuesto con el arma desde los puntos de las capturas, con linterna y fogonazo.
+let peorArma = { drawCalls: 0 };
+for (const cam of Object.values(CAMARAS)) {
+  const st = await AV((c) => { lab.linterna(true); lab.teleport(...c.pie); lab.look(c.yaw, c.pitch); lab.step(1 / 60, 10); lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false); return { ...lab.state(), arma: lab.armaVista().llamadas }; }, apuntar(cam));
+  if (st.drawCalls > peorArma.drawCalls) peorArma = st;
+}
+check('arma: presupuesto de llamadas con arma, linterna y fogonazo < 100', peorArma.drawCalls < 100 && peorArma.triangulos < 300000, `calls=${peorArma.drawCalls} (arma ${peorArma.arma}) tris=${peorArma.triangulos}`);
+check('arma: sin errores de consola', errores.length === errArma, errores.slice(errArma).join(' | '));
+await arm.close();
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');
