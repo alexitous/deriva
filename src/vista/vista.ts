@@ -20,6 +20,15 @@ export interface InfoRender {
   /** Solo la pasada principal de la escena. */
   llamadasEscena: number;
   triangulosEscena: number;
+  /** Solo la pasada superpuesta (arma en primera persona). */
+  llamadasArma: number;
+  triangulosArma: number;
+}
+
+/** Escena que se dibuja encima de la principal, con su cámara y sin compartir profundidad (el arma). */
+export interface PasadaSuperpuesta {
+  escena: THREE.Scene;
+  camara: THREE.Camera;
 }
 
 export interface OpcionesVista {
@@ -46,7 +55,8 @@ export class Vista {
   private baliza: Baliza | null = null;
   private atmosfera: Atmosfera | null = null;
   private nivel: NivelCargado | null = null;
-  private ultima: InfoRender = { llamadas: 0, triangulos: 0, llamadasEscena: 0, triangulosEscena: 0 };
+  private ultima: InfoRender = { llamadas: 0, triangulos: 0, llamadasEscena: 0, triangulosEscena: 0, llamadasArma: 0, triangulosArma: 0 };
+  private superpuesta: PasadaSuperpuesta | null = null;
   private ajustes!: AjustesCalidad;
   /** Exposición (multiplica la radiancia antes del tone mapping). */
   exposicion = 1.0;
@@ -134,7 +144,11 @@ export class Vista {
     this.atmosfera = new Atmosfera(datos, volumenes, n.uniformes);
     this.escena.add(this.atmosfera.grupo);
     this.aplicarCalidad();
-    // Compila todos los programas ahora (con y sin linterna) para no dar tirones al empezar.
+    this.precompilar();
+  }
+
+  /** Compila todos los programas ahora (con y sin linterna) para no dar tirones al empezar. */
+  precompilar(): void {
     // Con posprocesado la escena se dibuja en un búfer lineal (sin tone mapping): se compila para él.
     const antes = this.linternaLuz.activa;
     this.renderer.setRenderTarget(this.ajustes.post ? this.post.escena : null);
@@ -142,7 +156,36 @@ export class Vista {
     this.linternaLuz.activar(!antes);
     this.renderer.compile(this.escena, this.camara);
     this.linternaLuz.activar(antes);
+    if (this.superpuesta) this.renderer.compile(this.superpuesta.escena, this.superpuesta.camara);
     this.renderer.setRenderTarget(null);
+  }
+
+  /** Pasada que se dibuja encima de la escena (el arma), o null para quitarla. */
+  superponer(p: PasadaSuperpuesta | null): void {
+    this.superpuesta = p;
+  }
+
+  /** Nivel cargado (mallas, sondas, lightmap) o null. */
+  get nivelCargado(): NivelCargado | null {
+    return this.nivel;
+  }
+
+  /** Ajustes del escalón de calidad vigente. */
+  get ajustesCalidad(): AjustesCalidad {
+    return this.ajustes;
+  }
+
+  /** Dibuja la pasada superpuesta sobre lo ya dibujado, limpiando solo la profundidad. */
+  private dibujarSuperpuesta(): void {
+    const p = this.superpuesta, r = this.renderer;
+    if (!p) return;
+    const c0 = r.info.render.calls, t0 = r.info.render.triangles;
+    r.autoClear = false;
+    r.clearDepth();
+    r.render(p.escena, p.camara);
+    r.autoClear = true;
+    this.ultima.llamadasArma = r.info.render.calls - c0;
+    this.ultima.triangulosArma = r.info.render.triangles - t0;
   }
 
   /**
@@ -216,15 +259,18 @@ export class Vista {
       r.setRenderTarget(this.post.escena);
       r.render(this.escena, this.camara);
       const llamadasEscena = r.info.render.calls, triangulosEscena = r.info.render.triangles;
+      this.dibujarSuperpuesta();
       this.post.matFinal.uniforms.uTiempo.value = tiempo;
       // la exposición la aplica el tone mapping de la pasada final (toneMappingExposure)
       this.post.terminar(r, tiempo);
-      this.ultima = { llamadas: r.info.render.calls, triangulos: r.info.render.triangles, llamadasEscena, triangulosEscena };
+      this.ultima = { ...this.ultima, llamadas: r.info.render.calls, triangulos: r.info.render.triangles, llamadasEscena, triangulosEscena };
     } else {
       r.setRenderTarget(null);
       r.render(this.escena, this.camara);
+      const c = r.info.render.calls, t = r.info.render.triangles;
+      this.dibujarSuperpuesta();
       const i = r.info.render;
-      this.ultima = { llamadas: i.calls, triangulos: i.triangles, llamadasEscena: i.calls, triangulosEscena: i.triangles };
+      this.ultima = { ...this.ultima, llamadas: i.calls, triangulos: i.triangles, llamadasEscena: c, triangulosEscena: t };
     }
   }
 
