@@ -130,7 +130,11 @@ export function diagnostico(d: Deps): void {
   const esperar = () => {
     const listo = lab.armaVista().cargado && lab.reptadores().cargado && lab.escupidores().cargado && lab.colosos().cargado;
     if (!listo && performance.now() - inicio < 20000) { pintar('\nCargando modelos…'); setTimeout(esperar, 250); return; }
-    if (!listo) lineas.push('AVISO: algún modelo no cargó en 20 s');
+    if (!listo) {
+      const est = (n: string, e: any) => `${n}: ${e.cargado ? 'ok' : 'NO'}${e.error ? ' (' + String(e.error).slice(0, 90) + ')' : ''}`;
+      lineas.push('AVISO: algún modelo no cargó en 20 s → ' + [est('arma', lab.armaVista()), est('reptador', lab.reptadores()),
+        est('escupidor', lab.escupidores()), est('coloso', lab.colosos())].join(' · '));
+    }
     superpuesta = v.superpuesta; // el arma se engancha al terminar de cargar
     t0 = performance.now();
     siguiente();
