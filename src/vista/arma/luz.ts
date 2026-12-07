@@ -1,50 +1,110 @@
-// Luz de la zona para el arma: lanza unos rayos desde el arma contra el nivel, lee el lightmap en
-// cada punto de impacto (UV1) y compara con la misma medida tomada en el punto de captura de la
-// sonda. El cociente tiñe la luz de la sonda: el arma se oscurece en la penumbra y enrojece junto
-// a la baliza. Los resultados se guardan por celda de 25 cm, así que en régimen no cuesta nada.
+// Luz del sitio para el arma: el «cubo ambiente» (ver `ambiente.ts`) medido contra el nivel bakeado.
+// Los rayos van contra una rejilla de los triángulos del nivel (`rayos.ts`).
+// - Indirecta: 26 rayos desde el arma; en cada impacto, radiancia = albedo de la superficie (media de
+//   su textura de color × color de vértice) × lightmap decodificado (`k · v^2.2`, la radiancia de una
+//   superficie blanca, lo mismo que suma el material del nivel).
+// - Directa: cada luminaria del JSON como emisor de área (radiancia del difusor × área), con un rayo
+//   de sombra. La averiada va en su propio cubo para multiplicarla por su parpadeo en cada fotograma.
+// Los resultados se guardan por celda de 25 cm: en régimen no cuesta nada.
+// `tinte` (luz local / luz en la sonda) lo siguen usando los drones (`enemigos/entorno.ts`).
 import * as THREE from 'three';
-import type { Vec3 } from '../../nivel/tipos';
+import type { LuzNivel } from '../../nivel/tipos';
+import { cuboDeMuestras, cuboVacio, DIRECCIONES, luzArea, sumarDireccional, type Cubo, type RGB } from './ambiente';
+import { radianciaLuz } from '../luces';
+import { impactoVacio, type Impacto, type RejillaRayos } from './rayos';
 
-/** Direcciones de muestreo: arriba, abajo, cuatro horizontales y cuatro oblicuas hacia abajo. */
-const DIRS: THREE.Vector3[] = [
-  [0, 1, 0], [0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1],
-  [1, -0.7, 1], [-1, -0.7, 1], [1, -0.7, -1], [-1, -0.7, -1],
-].map((d) => new THREE.Vector3(...(d as Vec3)).normalize());
-/** Peso de cada dirección (el arma ve sobre todo lo que tiene alrededor y debajo, no el techo). */
-const PESOS = [0.6, 1, 1, 1, 1, 1, 0.8, 0.8, 0.8, 0.8];
 const CELDA = 0.25;
-const ALCANCE = 12;
+const ALCANCE = 14;
+/** Albedo cuando la superficie no tiene textura legible. */
+const ALBEDO_DEFECTO: RGB = [0.35, 0.35, 0.35];
 
 export interface MuestraLuz {
-  /** Radiancia difusa media (lightmap decodificado, sin albedo). */
-  media: THREE.Color;
-  /** Arriba y abajo, para la luz hemisférica de la calidad baja. */
-  arriba: THREE.Color;
-  abajo: THREE.Color;
+  /** Irradiancia indirecta (rebotes en las superficies del nivel). */
+  indirecta: Cubo;
+  /** Irradiancia directa de las luminarias fijas, con sombras. */
+  directa: Cubo;
+  /** Directa de la luminaria averiada a plena potencia (se multiplica por su parpadeo). */
+  averiada: Cubo;
+}
+
+interface Emisor {
+  pos: [number, number, number];
+  normal: [number, number, number];
+  radiancia: [number, number, number];
+  area: number;
+  averiada: boolean;
+}
+
+/** Emisores de las luces del JSON: las de techo miran abajo; la de emergencia, al pasillo (+z). */
+export function emisores(luces: readonly LuzNivel[]): Emisor[] {
+  return luces.map((l) => {
+    const t = l.tamano ?? (l.tipo === 'emergencia' ? [0.26, 0.11] : [0.3, 0.9]);
+    return {
+      pos: [...l.pos] as [number, number, number],
+      normal: (l.tipo === 'emergencia' ? [0, 0, 1] : [0, -1, 0]) as [number, number, number],
+      radiancia: radianciaLuz(l),
+      area: t[0] * t[1],
+      averiada: !!l.averiada,
+    };
+  });
+}
+
+/** Media lineal del color de una textura sRGB (reducida a 32 × 32). */
+export function albedoTextura(img: CanvasImageSource & { width: number; height: number }): RGB | null {
+  try {
+    const n = 32;
+    const c = document.createElement('canvas');
+    c.width = c.height = n;
+    const g = c.getContext('2d', { willReadFrequently: true })!;
+    g.imageSmoothingQuality = 'high';
+    g.drawImage(img, 0, 0, n, n);
+    const px = g.getImageData(0, 0, n, n).data;
+    let r = 0, gg = 0, b = 0;
+    for (let i = 0; i < px.length; i += 4) {
+      r += (px[i] / 255) ** 2.2; gg += (px[i + 1] / 255) ** 2.2; b += (px[i + 2] / 255) ** 2.2;
+    }
+    const m = px.length / 4;
+    return [r / m, gg / m, b / m];
+  } catch {
+    return null;
+  }
 }
 
 export class LuzLocal {
-  private readonly ray = new THREE.Raycaster();
   private readonly cache = new Map<string, MuestraLuz>();
+  private readonly visibles = new Map<string, boolean>();
   private readonly px: Uint8ClampedArray;
   private readonly w: number;
   private readonly h: number;
-  private readonly hits: THREE.Intersection[] = [];
-  /** Rayos lanzados en total (para medir el coste). */
+  private readonly imp: Impacto = impactoVacio();
+  private readonly rad: RGB[] = DIRECCIONES.map(() => [0, 0, 0]);
+  private readonly emis: Emisor[];
+  /** Rayos lanzados en total y milisegundos gastados en muestrear (para medir el coste). */
   rayos = 0;
+  ms = 0;
 
-  constructor(private readonly mallas: THREE.Object3D[], imagen: CanvasImageSource & { width: number; height: number }, private readonly k: number) {
+  /**
+   * `rejilla`: triángulos del nivel; `albedos[i]`: albedo medio del material de la malla `i` de la
+   * rejilla (null = sin textura legible).
+   */
+  constructor(
+    readonly rejilla: RejillaRayos,
+    private readonly albedos: readonly (RGB | null)[],
+    imagen: CanvasImageSource & { width: number; height: number },
+    private readonly k: number,
+    luces: readonly LuzNivel[],
+  ) {
     const lienzo = document.createElement('canvas');
     this.w = lienzo.width = imagen.width;
     this.h = lienzo.height = imagen.height;
     const g = lienzo.getContext('2d', { willReadFrequently: true })!;
     g.drawImage(imagen, 0, 0);
     this.px = g.getImageData(0, 0, this.w, this.h).data;
-    this.ray.far = ALCANCE;
+    this.emis = emisores(luces);
   }
 
-  /** Radiancia del lightmap en (u, v) de UV1 (convención glTF: v hacia abajo, flipY = false). */
-  private leer(u: number, v: number, out: THREE.Color): THREE.Color {
+  /** Radiancia de una superficie blanca en (u, v) de UV1 (convención glTF: v hacia abajo, flipY = false). */
+  private leer(u: number, v: number, out: RGB): RGB {
     const x = Math.min(this.w - 1, Math.max(0, Math.floor(u * this.w)));
     const y = Math.min(this.h - 1, Math.max(0, Math.floor(v * this.h)));
     // media de 3 × 3 téxeles: el punto puede caer en el borde de una isla
@@ -57,38 +117,71 @@ export class LuzLocal {
       if (cr + cg + cb === 0) continue; // relleno negro entre islas
       r += (cr / 255) ** 2.2; g += (cg / 255) ** 2.2; b += (cb / 255) ** 2.2; n++;
     }
-    if (!n) return out.setRGB(0, 0, 0);
-    return out.setRGB((r / n) * this.k, (g / n) * this.k, (b / n) * this.k);
+    if (!n) { out[0] = out[1] = out[2] = 0; return out; }
+    out[0] = (r / n) * this.k; out[1] = (g / n) * this.k; out[2] = (b / n) * this.k;
+    return out;
+  }
+
+  /** Albedo en un impacto: el medio de su material × el color de vértice de la cara. */
+  albedoEn(h: Impacto, out: RGB): RGB {
+    const base = this.albedos[h.malla] ?? ALBEDO_DEFECTO;
+    out[0] = base[0] * h.color[0]; out[1] = base[1] * h.color[1]; out[2] = base[2] * h.color[2];
+    return out;
+  }
+
+  /** Primer impacto contra el nivel (`d` unitario). El resultado se reutiliza en la siguiente llamada. */
+  rayo(o: THREE.Vector3, d: THREE.Vector3, far: number): Impacto | null {
+    this.rayos++;
+    return this.rejilla.rayo(o.x, o.y, o.z, d.x, d.y, d.z, far, this.imp);
+  }
+
+  /** Si desde la celda de `p` se ve el punto `q` (guardado por celda y por `id`). */
+  visibleDesde(p: THREE.Vector3, q: readonly number[], id: string): boolean {
+    const cx = Math.round(p.x / CELDA), cy = Math.round(p.y / CELDA), cz = Math.round(p.z / CELDA);
+    const clave = `${id}:${cx},${cy},${cz}`;
+    const previa = this.visibles.get(clave);
+    if (previa !== undefined) return previa;
+    const o = new THREE.Vector3(cx * CELDA, cy * CELDA, cz * CELDA);
+    const d = new THREE.Vector3(q[0] - o.x, q[1] - o.y, q[2] - o.z);
+    const dist = d.length();
+    const vis = dist < 1e-3 || !this.rayo(o, d.normalize(), Math.max(0, dist - 0.05));
+    if (this.visibles.size > 4000) this.visibles.clear();
+    this.visibles.set(clave, vis);
+    return vis;
   }
 
   /** Mide la luz en `p` (coordenadas de juego). Resultado guardado por celda. */
   muestra(p: THREE.Vector3): MuestraLuz {
-    const clave = `${Math.round(p.x / CELDA)},${Math.round(p.y / CELDA)},${Math.round(p.z / CELDA)}`;
+    const cx = Math.round(p.x / CELDA), cy = Math.round(p.y / CELDA), cz = Math.round(p.z / CELDA);
+    const clave = `${cx},${cy},${cz}`;
     const previa = this.cache.get(clave);
     if (previa) return previa;
-    const res: MuestraLuz = { media: new THREE.Color(0, 0, 0), arriba: new THREE.Color(0, 0, 0), abajo: new THREE.Color(0, 0, 0) };
-    const c = new THREE.Color();
-    const centro = new THREE.Vector3(Math.round(p.x / CELDA) * CELDA, Math.round(p.y / CELDA) * CELDA, Math.round(p.z / CELDA) * CELDA);
-    let peso = 0, pa = 0, pb = 0;
-    DIRS.forEach((d, i) => {
-      this.ray.set(centro, d);
-      this.hits.length = 0;
-      this.ray.intersectObjects(this.mallas, false, this.hits);
-      this.rayos++;
-      const hit = this.hits[0];
-      if (hit?.uv1) this.leer(hit.uv1.x, hit.uv1.y, c);
-      else c.setRGB(0, 0, 0);
-      res.media.r += c.r * PESOS[i]; res.media.g += c.g * PESOS[i]; res.media.b += c.b * PESOS[i];
-      peso += PESOS[i];
-      if (d.y > 0.5) { res.arriba.add(c); pa++; }
-      if (d.y < -0.3) { res.abajo.add(c); pb++; }
+    const t0 = performance.now();
+    const centro = new THREE.Vector3(cx * CELDA, cy * CELDA, cz * CELDA);
+    const d = new THREE.Vector3();
+    const lm: RGB = [0, 0, 0], alb: RGB = [0, 0, 0];
+    DIRECCIONES.forEach((dir, i) => {
+      const hit = this.rayo(centro, d.set(dir[0], dir[1], dir[2]), ALCANCE);
+      const r = this.rad[i];
+      if (hit) {
+        this.leer(hit.u, hit.v, lm);
+        this.albedoEn(hit, alb);
+        r[0] = lm[0] * alb[0]; r[1] = lm[1] * alb[1]; r[2] = lm[2] * alb[2];
+      } else r[0] = r[1] = r[2] = 0;
     });
-    res.media.multiplyScalar(1 / peso);
-    // lo horizontal también ilumina el hemisferio de arriba
-    if (pa) res.arriba.multiplyScalar(1 / pa).lerp(res.media, 0.5);
-    if (pb) res.abajo.multiplyScalar(1 / pb);
+    const res: MuestraLuz = { indirecta: cuboDeMuestras(DIRECCIONES, this.rad), directa: cuboVacio(), averiada: cuboVacio() };
+    const dir = [0, 0, 0], e = [0, 0, 0], q = [0, 0, 0];
+    for (const em of this.emis) {
+      // se apunta al centro del difusor, un poco por delante de él (su marco no debe dar sombra)
+      q[0] = em.pos[0] + em.normal[0] * 0.06; q[1] = em.pos[1] + em.normal[1] * 0.06; q[2] = em.pos[2] + em.normal[2] * 0.06;
+      if (!luzArea([centro.x, centro.y, centro.z], em.pos, em.normal, em.radiancia, em.area, dir, e)) continue;
+      const dist = Math.hypot(q[0] - centro.x, q[1] - centro.y, q[2] - centro.z);
+      if (this.rayo(centro, d.set(dir[0], dir[1], dir[2]), Math.max(0, dist - 0.02))) continue;
+      sumarDireccional(em.averiada ? res.averiada : res.directa, dir, e);
+    }
     if (this.cache.size > 4000) this.cache.clear();
     this.cache.set(clave, res);
+    this.ms += performance.now() - t0;
     return res;
   }
 }
@@ -98,6 +191,7 @@ const lum = (c: THREE.Color) => 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
 /**
  * Tinte = luz local / luz en la sonda, separado en brillo (cociente de luminancias) y color
  * (cociente de cromaticidades), para que un canal casi negro en la sonda no dispare el cociente.
+ * (Lo usan los drones; el arma ya no: se ilumina con el cubo ambiente.)
  */
 export function tinte(local: THREE.Color, sonda: THREE.Color, out: THREE.Color, min = 0.04, max = 2.5): THREE.Color {
   const ll = lum(local), ls = Math.max(1e-4, lum(sonda));

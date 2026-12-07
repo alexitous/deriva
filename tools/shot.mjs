@@ -487,11 +487,13 @@ check('arma: el contador muestra la munición del cargador', av.contador === Str
 check('arma: presupuesto con el arma (< 100 llamadas, < 300.000 triángulos)', av.st.drawCalls < 100 && av.st.triangulos < 300000,
   `total ${av.st.drawCalls} llamadas / ${av.st.triangulos} tri; arma ${av.llamadas} llamadas / ${av.triangulosDibujados} tri`);
 await shotArma('arma');
-// H1.9: la pasada del arma va con exposición propia y no con la del nivel (×2), con el entorno de la
-// referencia (sonda recortada, sin el HDR de las luminarias). La referencia es ×1, pero en el juego el
-// fusil quedaba en silueta negra: se sube a ×1,5 (0,75 respecto al nivel), ajustado a ojo con capturas.
-check('arma: exposición propia (×1,5 sobre la referencia) y entorno recortado', Math.abs(av.exposicion - 0.75) < 1e-6 && av.entornoReferencia,
-  `exposición ×${av.exposicion} entorno de referencia=${av.entornoReferencia}`);
+// H1.10: el arma se ilumina como el nivel: misma exposición y tone mapping que la escena (sin
+// multiplicador propio) y reflejos de las mismas sondas; la difusa, del cubo ambiente del sitio, que en
+// el punto de captura de cada sonda debe dar la irradiancia que mide su panorama.
+check('arma: misma exposición que la escena y reflejos de las sondas del nivel', av.exposicion === 1 && av.entornoNivel,
+  `exposición ×${av.exposicion} sondas del nivel=${av.entornoNivel} sonda=${av.sonda}`);
+check('arma: la luz estimada del sitio coincide con la de las sondas (cociente 0,6-1,6)', av.calibracion.length > 0 && av.calibracion.every((c) => c > 0.6 && c < 1.6),
+  `estimada/sonda=${av.calibracion.map((c) => c.toFixed(2)).join(', ')} (${av.rayos} rayos, ${av.msLuz.toFixed(0)} ms)`);
 for (const [w, h] of [[1280, 720], [1600, 600], [1024, 768]]) {
   await arm.setViewportSize({ width: w, height: h });
   // el evento resize llega después: se espera a que el lienzo tenga el tamaño nuevo
@@ -571,6 +573,30 @@ check('arma: se oscurece en la penumbra del pasillo', masOscura[1] < masClara[1]
 const roja = luces[luces.length - 1][2];
 check('arma: se tiñe de rojo junto a la baliza', roja[0] > roja[1] * 1.2, `tinte=${roja.map((x) => x.toFixed(2)).join(',')}`);
 await shotArma('arma_oscuro');
+
+// A7b (H1.10). Luz del arma en la sala bajo una luminaria, junto a la baliza y en el rincón más oscuro,
+// con y sin linterna (montada en el arma: solo la ilumina con su rebote en lo que alumbra).
+const SITIOS_ARMA = { sala: [0.45, 0, 0.5, 0.25, -0.1], baliza: [0, 0, -12.6, 0, -0.05], rincon: [-3.55, 0, 2.6, -2.4, -0.1] };
+const luzArma = (sitio, lin) => AV(({ s, lin }) => {
+  lab.linterna(lin); lab.teleport(s[0], s[1], s[2]); lab.look(s[3], s[4]);
+  lab.step(1 / 60, 1); lab.step(1 / 60, 30, false); lab.step(1 / 60, 1);
+  return lab.armaVista();
+}, { s: SITIOS_ARMA[sitio], lin });
+const enSala = await luzArma('sala', false);
+await shotArma('arma_sala');
+const enBaliza = await luzArma('baliza', false);
+await shotArma('arma_baliza');
+const enRincon = await luzArma('rincon', false);
+await shotArma('arma_rincon');
+const conLinterna = await luzArma('rincon', true);
+await shotArma('arma_linterna');
+await AV(() => lab.linterna(false));
+check('arma: bajo la luminaria recibe mucha más luz que en el rincón más oscuro (> ×20)', enSala.luz > enRincon.luz * 20,
+  `irradiancia media sala=${enSala.luz.toFixed(3)} rincón=${enRincon.luz.toFixed(4)}`);
+check('arma: junto a la baliza la luz que recibe es roja', enBaliza.tinte[0] > enBaliza.tinte[1] * 1.5,
+  `rgb=${enBaliza.tinte.map((x) => x.toFixed(2)).join(',')}`);
+check('arma: la linterna la ilumina con su rebote en el rincón', conLinterna.luz > enRincon.luz,
+  `rincón ${enRincon.luz.toFixed(4)} → con linterna ${conLinterna.luz.toFixed(4)}`);
 
 // A8. Calidad baja: sin luz de fogonazo ni reflejos de sonda; el arma sigue ahí.
 av = await AV(() => { lab.calidad('bajo'); lab.teleport(0.3, 0, -2.5); lab.look(0, -0.05); lab.step(1 / 60, 30); lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false); return { ...lab.armaVista(), st: lab.state() }; });
@@ -1427,6 +1453,10 @@ const vistaLado = await PP(({ p, d }) => {
   return { c, t, st: lab.state(), p: lab.proyectiles() };
 }, pr);
 check('proyectil: glóbulo y estela dentro del presupuesto de dibujo', vistaLado.p.globos >= 1 && vistaLado.st.drawCalls < 100, `calls=${vistaLado.st.drawCalls}`);
+// H1.10: se estira en el vuelo, suelta gotas y humo, y todo va instanciado (una llamada por clase).
+check('proyectil: estirado en el vuelo, con gotas y humo, todo instanciado (≤ 5 llamadas)',
+  vistaLado.p.estiramiento > 1.2 && vistaLado.p.gotas >= 1 && vistaLado.p.humo >= 1 && vistaLado.p.llamadas <= 5,
+  `largo/ancho=${vistaLado.p.estiramiento.toFixed(2)} gotas=${vistaLado.p.gotas} humo=${vistaLado.p.humo} llamadas=${vistaLado.p.llamadas}`);
 {
   const cx = vistaLado.c ? (vistaLado.c[0] + (vistaLado.t?.[0] ?? vistaLado.c[0])) / 2 : 640;
   const cy = vistaLado.c ? (vistaLado.c[1] + (vistaLado.t?.[1] ?? vistaLado.c[1])) / 2 : 360;
