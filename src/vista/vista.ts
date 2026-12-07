@@ -3,7 +3,7 @@ import type { DatosNivel, Vec3 } from '../nivel/tipos';
 import { Atmosfera } from './atmosfera';
 import { ControlCalidad, type AjustesCalidad, type NivelCalidad } from './calidad';
 import { Baliza, Linterna } from './luces';
-import { cargarNivel, type EstadoNivel, type NivelCargado, type Progreso } from './nivel';
+import { calidadNivel, cargarNivel, ESTADO_VACIO, type EstadoNivel, type NivelCargado, type Progreso } from './nivel';
 import { factorAveriada } from './parpadeo';
 import { Post } from './post';
 
@@ -39,9 +39,7 @@ export interface OpcionesVista {
   fija?: boolean;
 }
 
-const SIN_NIVEL: EstadoNivel = {
-  cargado: false, mallas: 0, triangulos: 0, materiales: [], sinMaterial: [], lightmap: false, sondas: 0, texturas: 0, fallidas: [],
-};
+const SIN_NIVEL: EstadoNivel = ESTADO_VACIO;
 
 export class Vista {
   private readonly renderer: THREE.WebGLRenderer;
@@ -58,8 +56,13 @@ export class Vista {
   private ultima: InfoRender = { llamadas: 0, triangulos: 0, llamadasEscena: 0, triangulosEscena: 0, llamadasArma: 0, triangulosArma: 0 };
   private superpuesta: PasadaSuperpuesta | null = null;
   private ajustes!: AjustesCalidad;
-  /** Exposición (multiplica la radiancia antes del tone mapping). */
-  exposicion = 1.0;
+  /**
+   * Exposición (multiplica la radiancia antes del tone mapping). 2 = la de los renders de Blender
+   * (`view_settings.exposure = 1`, en pasos), con el que se comparan las capturas.
+   */
+  exposicion = 2.0;
+  /** Parpadeo de la luminaria averiada fijado a mano (pruebas); null = el patrón normal. */
+  private averiadaFija: number | null = null;
   private readonly porFotograma: ((camara: THREE.PerspectiveCamera, tiempo: number) => void)[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement, op: OpcionesVista = {}) {
@@ -104,6 +107,7 @@ export class Vista {
     this.post.configurar({ bloom: a.bloom, efectos: a.efectos, msaa: a.msaa });
     this.linternaLuz.sombras(a.sombras);
     this.atmosfera?.calidad(a.atmosfera);
+    if (this.nivel) calidadNivel(this.nivel, this.control.nivel);
     this.redimensionar();
   }
 
@@ -135,7 +139,7 @@ export class Vista {
     if (this.nivel) this.escena.remove(this.nivel.grupo);
     if (this.atmosfera) this.escena.remove(this.atmosfera.grupo);
     if (this.baliza) this.escena.remove(this.baliza.luz, this.baliza.luz.target);
-    const n = await cargarNivel(datos, base, this.renderer, progreso);
+    const n = await cargarNivel(datos, base, this.renderer, progreso, this.control.nivel);
     this.nivel = n;
     this.escena.add(n.grupo);
     const emerg = datos.luces.find((l) => l.tipo === 'emergencia');
@@ -190,15 +194,18 @@ export class Vista {
 
   /**
    * Ajustes finos para comparar capturas sin recompilar: `exposicion`, `reflejos`
-   * (envMapIntensity de todo el nivel), `oclusion` (oclusión especular), `bloom`, `vineta`,
-   * `grano`, `aberracion`. Devuelve el valor vigente.
+   * (envMapIntensity de todo el nivel), `oclusion` (oclusión especular), `normalizacion` (umbral de
+   * la normalización de reflejos con el lightmap), `averiada` (parpadeo fijo de 0 a 1; -1 = el
+   * normal), `bloom`, `vineta`, `grano`, `aberracion`. Devuelve el valor vigente.
    */
   ajuste(nombre: string, valor?: number): number | null {
     const fin = this.post.matFinal.uniforms;
     const u = this.nivel?.uniformes;
     const tabla: Record<string, [() => number, (v: number) => void]> = {
       exposicion: [() => this.exposicion, (v) => { this.exposicion = v; }],
+      averiada: [() => this.averiadaFija ?? -1, (v) => { this.averiadaFija = v < 0 ? null : v; }],
       oclusion: [() => u?.uOclusion.value ?? 0, (v) => { if (u) u.uOclusion.value = v; }],
+      normalizacion: [() => u?.uRefNorm.value ?? 0, (v) => { if (u) u.uRefNorm.value = v; }],
       reflejos: [
         () => this.nivel?.materiales.values().next().value?.envMapIntensity ?? 0,
         (v) => { for (const m of this.nivel?.materiales.values() ?? []) m.envMapIntensity = v; },
@@ -237,7 +244,7 @@ export class Vista {
     for (const fn of this.porFotograma) fn(this.camara, tiempo);
 
     if (this.nivel) {
-      const f = this.nivel.indiceParpadeo >= 0 ? factorAveriada(tiempo) : 1;
+      const f = this.nivel.indiceParpadeo >= 0 ? this.averiadaFija ?? factorAveriada(tiempo) : 1;
       this.nivel.uniformes.uParpadeo.value.w = f;
       const pulso = this.baliza ? this.baliza.actualizar(tiempo) : 1;
       const piloto = this.nivel.materiales.get('luz_emergencia');

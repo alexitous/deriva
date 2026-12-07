@@ -19,6 +19,12 @@ export interface UniformesAtmosfera {
   uEscalaPx: { value: number };
 }
 
+/**
+ * Intensidad de las capas aditivas. Se ajustaron con exposición 1; desde H0.8 el visor usa
+ * exposición 2 (la de los renders de Blender), así que van a la mitad para conservar su aspecto.
+ */
+const INTENSIDAD = 0.5;
+
 const LUCES_GLSL = /* glsl */ `
 uniform vec4 uLuces[${MAX_LUCES_NIVEL}];
 uniform vec4 uParpadeo;
@@ -118,7 +124,7 @@ export class Atmosfera {
         void main() {
           vec2 c = gl_PointCoord * 2.0 - 1.0;
           float a = max( 0.0, 1.0 - dot( c, c ) );
-          gl_FragColor = vec4( vec3( 1.0, 0.96, 0.9 ) * vBrillo * a * 0.22, 1.0 );
+          gl_FragColor = vec4( vec3( 1.0, 0.96, 0.9 ) * vBrillo * a * ${(0.22 * INTENSIDAD).toFixed(4)}, 1.0 );
         }`,
     });
     const p = new THREE.Points(g, m);
@@ -186,7 +192,7 @@ export class Atmosfera {
           float frente = abs( dot( normalize( vN ), normalize( vV ) ) );
           float lado = sin( 3.14159 * vLado );
           float a = lado * lado * frente * pow( 1.0 - vAbajo, 2.2 ) * smoothstep( 0.5, 2.0, vDist );
-          gl_FragColor = vec4( vec3( 0.75, 0.85, 1.0 ) * a * vBrillo * 0.009, 1.0 );
+          gl_FragColor = vec4( vec3( 0.75, 0.85, 1.0 ) * a * vBrillo * ${(0.009 * INTENSIDAD).toFixed(5)}, 1.0 );
         }`,
     });
     const mesh = new THREE.Mesh(g, m);
@@ -247,7 +253,7 @@ export class Atmosfera {
         varying vec3 vColor;
         void main() {
           float r2 = dot( vUv, vUv );
-          float a = exp( - r2 * 9.0 ) * 0.12 + exp( - r2 * 40.0 ) * 0.2;
+          float a = ( exp( - r2 * 9.0 ) * 0.12 + exp( - r2 * 40.0 ) * 0.2 ) * ${INTENSIDAD.toFixed(2)};
           a *= 1.0 - smoothstep( 0.7, 1.0, r2 );
           gl_FragColor = vec4( vColor * a, 1.0 );
         }`,

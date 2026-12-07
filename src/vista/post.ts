@@ -1,5 +1,6 @@
 // Posprocesado: la escena se dibuja en un búfer lineal de media precisión; una cadena corta de
-// bloom (solo lo que pasa del umbral, es decir, emisivos) y una pasada final combinada con
+// bloom (solo lo que pasa del umbral: luminarias, pantallas y tiras de luz; el umbral está en
+// radiancia de escena, antes de la exposición 2, y lo pasan los textos claros de las pantallas) y una pasada final combinada con
 // exposición, tone mapping AgX, viñeta, grano y aberración cromática.
 import * as THREE from 'three';
 
@@ -48,7 +49,7 @@ export class Post {
     for (let i = 0; i < NIVELES_BLOOM; i++) { this.bajada.push(rt(1, 1)); this.subida.push(rt(1, 1)); }
 
     this.matUmbral = new THREE.ShaderMaterial({
-      uniforms: { tFuente: { value: null }, uUmbral: { value: 1.4 }, uRodilla: { value: 0.8 }, uTexel: { value: new THREE.Vector2() } },
+      uniforms: { tFuente: { value: null }, uUmbral: { value: 0.9 }, uRodilla: { value: 0.6 }, uTexel: { value: new THREE.Vector2() } },
       vertexShader: VERT,
       fragmentShader: /* glsl */ `
         uniform sampler2D tFuente; uniform float uUmbral, uRodilla; uniform vec2 uTexel;
@@ -111,7 +112,7 @@ export class Post {
       uniforms: {
         tEscena: { value: this.escena.texture },
         tBloom: { value: null },
-        uBloom: { value: 0.12 },
+        uBloom: { value: 0.08 },
         uVineta: { value: 0.32 },
         uGrano: { value: 0.018 },
         uAberracion: { value: 0.0018 },

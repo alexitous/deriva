@@ -3,28 +3,56 @@ import * as THREE from 'three';
 import type { LuzNivel } from '../nivel/tipos';
 import { baliza } from './parpadeo';
 
-/** Galleta de la linterna: foco central, anillo del reflector y un halo exterior tenue con manchas. */
+/** Radiancia RGB del difusor de una luz (`potencia · color / max(color)`). Sin `potencia`, valores de H0. */
+export function radianciaLuz(l: LuzNivel): [number, number, number] {
+  const m = Math.max(...l.color) || 1;
+  const p = l.potencia ?? (l.tipo === 'emergencia' ? 14 : 45 * m);
+  return [p * l.color[0] / m, p * l.color[1] / m, p * l.color[2] / m];
+}
+
+/** Flujo relativo (radiancia × área del difusor, luminancia) de una luz. */
+function flujo(l: LuzNivel): number {
+  const [r, g, b] = radianciaLuz(l);
+  const t = l.tamano ?? (l.tipo === 'emergencia' ? [0.26, 0.11] : [0.3, 0.9]);
+  return (0.2126 * r + 0.7152 * g + 0.0722 * b) * t[0] * t[1];
+}
+
+/**
+ * Nivel de una luz relativo a la luminaria de techo más fuerte (1), para la atmósfera (polvo,
+ * conos, halos). La de emergencia cuenta la mitad: su luz roja apenas se ve en el polvo.
+ */
+export function nivelLuz(l: LuzNivel, todas: readonly LuzNivel[]): number {
+  const ref = Math.max(1e-6, ...todas.filter((x) => x.tipo === 'techo').map(flujo));
+  return (flujo(l) / ref) * (l.tipo === 'emergencia' ? 0.5 : 1);
+}
+
+/**
+ * Galleta de la linterna: mancha central intensa que cae con suavidad hasta un derrame tenue,
+ * sin aros (el borde del cono lo apaga la penumbra del foco), con alguna irregularidad del reflector.
+ */
+export function perfilLinterna(r: number): number {
+  const centro = 0.7 * Math.exp(-((r / 0.3) ** 2));
+  const derrame = 0.3 * (1 - THREE.MathUtils.smoothstep(r, 0.15, 1.0)) ** 1.5;
+  return centro + derrame;
+}
+
 function crearGalleta(): THREE.Texture {
-  const n = 256;
+  const n = 128;
   const lienzo = document.createElement('canvas');
   lienzo.width = lienzo.height = n;
   const ctx = lienzo.getContext('2d')!;
   const img = ctx.createImageData(n, n);
   let s = 12345;
   const azar = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296);
-  const manchas = Array.from({ length: 14 }, () => [azar() * 2 - 1, azar() * 2 - 1, 0.05 + azar() * 0.15, azar() * 0.12]);
+  const manchas = Array.from({ length: 10 }, () => [azar() * 2 - 1, azar() * 2 - 1, 0.15 + azar() * 0.25, azar() * 0.08]);
   for (let y = 0; y < n; y++) {
     for (let x = 0; x < n; x++) {
       const u = (x + 0.5) / n * 2 - 1, v = (y + 0.5) / n * 2 - 1;
       const r = Math.hypot(u, v);
-      // valores lineales: foco 1, anillo del reflector, derrame exterior ~0,3
-      let a = 0.2 * Math.max(0, 1 - r * r);
-      a += 0.8 * Math.exp(-((r / 0.32) ** 2));
-      a += 0.12 * Math.exp(-(((r - 0.45) / 0.05) ** 2));
-      a += 0.06 * Math.exp(-(((r - 0.66) / 0.04) ** 2));
+      let a = perfilLinterna(r);
       for (const [mx, my, mr, mi] of manchas) a *= 1 - mi * Math.exp(-(((u - mx) ** 2 + (v - my) ** 2) / (mr * mr)));
-      a *= 1 - THREE.MathUtils.smoothstep(r, 0.86, 1.0);
-      const c = Math.min(255, Math.round(a * 255));
+      // sRGB: la textura se decodifica a lineal y así hay más precisión en la caída
+      const c = Math.min(255, Math.round(Math.pow(a, 1 / 2.2) * 255));
       const i = (y * n + x) * 4;
       img.data[i] = c;
       img.data[i + 1] = c;
@@ -34,15 +62,16 @@ function crearGalleta(): THREE.Texture {
   }
   ctx.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(lienzo);
-  t.colorSpace = THREE.NoColorSpace; // valores lineales: la galleta solo modula la intensidad
+  t.colorSpace = THREE.SRGBColorSpace; // guardada con gamma para que la caída no tenga escalones
   return t;
 }
 
 export class Linterna {
-  readonly luz = new THREE.SpotLight(0xfff0dc, 0, 22, 0.36, 0.3, 2);
+  // cono de 29° de semiángulo con penumbra completa: el borde se apaga poco a poco, sin aro
+  readonly luz = new THREE.SpotLight(0xfff0dc, 0, 22, 0.5, 1.0, 2);
   private encendida = false;
   private conSombras = false;
-  private readonly intensidad = 150; // candelas (linterna táctica modesta)
+  private readonly intensidad = 110; // candelas (linterna táctica modesta; con exposición 2)
   private readonly adelante = new THREE.Vector3();
   private readonly desfase = new THREE.Vector3();
 
@@ -89,10 +118,12 @@ export class Baliza {
 
   constructor(escena: THREE.Scene, l: LuzNivel) {
     this.centro = new THREE.Vector3(...l.pos);
-    // Sin sombras atravesaría paredes: el alcance (9,5 m) no llega al módulo central.
+    // Sin sombras atravesaría paredes: el alcance (5,5 m) se queda en el fondo del pasillo.
     // se separa un poco de la pared hacia el interior para que el foco no quede dentro de ella
     this.centro.z += 0.12;
-    this.luz = new THREE.SpotLight(new THREE.Color(l.color[0], l.color[1], l.color[2]), 7, 9.5, 0.5, 0.45, 2);
+    // Haz ancho casi horizontal (un poco hacia arriba): al girar barre paredes y techo y los tiñe
+    // de rojo; la luz fija del piloto ya está en el lightmap.
+    this.luz = new THREE.SpotLight(new THREE.Color(l.color[0], l.color[1], l.color[2]), 5, 5.5, 0.7, 0.8, 2);
     this.luz.position.copy(this.centro);
     escena.add(this.luz, this.luz.target);
   }
@@ -101,7 +132,7 @@ export class Baliza {
   actualizar(t: number): number {
     const { angulo, pulso } = baliza(t);
     // gira alrededor del eje vertical; el ángulo 0 mira hacia +z (hacia el pasillo)
-    this.luz.target.position.set(this.centro.x + Math.sin(angulo) * 2, this.centro.y - 0.9, this.centro.z + Math.cos(angulo) * 2);
+    this.luz.target.position.set(this.centro.x + Math.sin(angulo) * 2, this.centro.y + 0.25, this.centro.z + Math.cos(angulo) * 2);
     this.luz.target.updateMatrixWorld();
     return pulso;
   }

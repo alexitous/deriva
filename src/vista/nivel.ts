@@ -1,9 +1,12 @@
-// Carga del nivel bakeado: GLB, texturas, lightmap y sondas, con progreso.
+// Carga del nivel bakeado: GLB, texturas, lightmaps, suciedad y sondas, con progreso.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DatosNivel } from '../nivel/tipos';
+import type { NivelCalidad } from './calidad';
 import { cargarSondas, type Sonda } from './sondas';
-import { crearMaterial, crearUniformes, parchear, type UniformesNivel } from './materiales';
+import {
+  crearMaterial, crearUniformes, fijarVariante, parchear, varianteDeCalidad, MAX_SONDAS, type UniformesNivel,
+} from './materiales';
 
 export interface InfoMaterial {
   nombre: string;
@@ -23,10 +26,33 @@ export interface EstadoNivel {
   /** Mallas del GLB cuyo material no está en `estacion.json`. */
   sinMaterial: string[];
   lightmap: boolean;
+  /** Lightmap de la luminaria averiada cargado (va empaquetado con la suciedad). */
+  lightmapAveriada: boolean;
+  suciedad: boolean;
   sondas: number;
+  /** Sondas que han llegado como HDR (el resto, .webp). */
+  sondasHdr: number;
+  /** Bytes descargados de las sondas. */
+  bytesSondas: number;
+  /** Sondas que lee el sombreador (como mucho 4). */
+  sondasSombreador: number;
+  /** Programas distintos entre los materiales del nivel (debe ser 1). */
+  programas: number;
+  /** Variante del sombreador vigente. */
+  variante: { paralaje: boolean; sucReflejos: boolean };
+  /** Lecturas de textura por píxel del material del nivel: [típicas, peor caso]. */
+  lecturas: [number, number];
+  /** Texturas de imagen cargadas (color, normales y lightmap; la suciedad y la averiada aparte). */
   texturas: number;
   fallidas: string[];
 }
+
+/** Estado antes de cargar nada. */
+export const ESTADO_VACIO: EstadoNivel = {
+  cargado: false, mallas: 0, triangulos: 0, materiales: [], sinMaterial: [], lightmap: false, lightmapAveriada: false,
+  suciedad: false, sondas: 0, sondasHdr: 0, bytesSondas: 0, sondasSombreador: 0, programas: 0,
+  variante: { paralaje: false, sucReflejos: false }, lecturas: [0, 0], texturas: 0, fallidas: [],
+};
 
 export interface NivelCargado {
   grupo: THREE.Group;
@@ -54,11 +80,65 @@ export function elegirParpadeo(datos: DatosNivel): number {
   return mejor;
 }
 
+/** Lee una imagen sin conversión de espacio de color ni alfa premultiplicado. */
+async function leerImagen(url: string): Promise<{ w: number; h: number; px: Uint8ClampedArray }> {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`No se pudo cargar ${url} (${r.status})`);
+  const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+  const w = bmp.width, h = bmp.height;
+  const ctx = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!;
+  ctx.drawImage(bmp, 0, 0);
+  bmp.close();
+  return { w, h, px: ctx.getImageData(0, 0, w, h).data };
+}
+
+/**
+ * Suciedad (R multiplicador, G desgaste) y lightmap de la averiada en una sola textura RGBA de la
+ * UV1: B = canal máximo del lightmap de la averiada (su luz es de un solo color; el tinte de los
+ * rebotes varía menos de un 3 %). Una lectura y una textura de 2048² en vez de dos.
+ */
+export function empaquetarSucAv(
+  suc: Uint8ClampedArray | null,
+  av: Uint8ClampedArray | null,
+  n: number,
+): Uint8Array {
+  const out = new Uint8Array(n * 4);
+  for (let i = 0; i < n; i++) {
+    const o = i * 4;
+    out[o] = suc ? suc[o] : 255;
+    out[o + 1] = suc ? suc[o + 1] : 0;
+    out[o + 2] = av ? Math.max(av[o], av[o + 1], av[o + 2]) : 0;
+    out[o + 3] = 255;
+  }
+  return out;
+}
+
+/** Lecturas de textura por píxel del material del nivel: [típicas (una sonda), peor caso]. */
+export function lecturasPorPixel(numSondas: number): [number, number] {
+  const fijas = 4; // color, normales, lightmap, suciedad + averiada
+  const sondas = Math.min(Math.max(numSondas, 0), MAX_SONDAS);
+  return [fijas + Math.min(1, sondas), fijas + sondas];
+}
+
+/** Cambia la variante del sombreador de todos los materiales del nivel según la calidad. */
+export function calidadNivel(n: NivelCargado, nivel: NivelCalidad): void {
+  const v = varianteDeCalidad(nivel);
+  for (const m of n.materiales.values()) fijarVariante(m, n.sondas.length, v);
+  n.estado.variante = v;
+}
+
+/** La luminaria marcada `averiada: true` en el JSON; si ninguna lo está, la que elige `elegirParpadeo`. */
+export function indiceAveriada(datos: DatosNivel): number {
+  const i = datos.luces.findIndex((l) => l.averiada);
+  return i >= 0 ? i : elegirParpadeo(datos);
+}
+
 export async function cargarNivel(
   datos: DatosNivel,
   base: string,
   renderer: THREE.WebGLRenderer,
   progreso: Progreso,
+  calidad: NivelCalidad = 'alto',
 ): Promise<NivelCargado> {
   const fallidas: string[] = [];
   const pesos = new Map<string, [number, number]>(); // url → [cargado, total] en unidades arbitrarias
@@ -83,7 +163,8 @@ export async function cargarNivel(
   const cache = new Map<string, THREE.Texture>();
 
   // Cada textura se crea vacía y se rellena cuando llega la imagen; los fallos quedan anotados.
-  const cargarTexAsync = (ruta: string, srgb: boolean, repetir = true): THREE.Texture => {
+  // Los atlas no se repiten: bordes fijos y anisotropía moderada (el nivel de mipmap se limita en el shader).
+  const cargarTexAsync = (ruta: string, srgb: boolean, atlas = false, repetir = true): THREE.Texture => {
     const url = base + ruta;
     const previa = cache.get(url);
     if (previa) return previa;
@@ -91,8 +172,8 @@ export async function cargarNivel(
     const t = new THREE.Texture();
     t.flipY = false;
     t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-    if (repetir) t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.anisotropy = aniso;
+    if (repetir && !atlas) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = atlas ? Math.min(4, aniso) : aniso;
     pendientes.push(cargador.loadAsync(url).then(
       (img) => { t.image = img.image; t.needsUpdate = true; texturas++; terminar(url, true); },
       () => { terminar(url, false); },
@@ -105,11 +186,42 @@ export async function cargarNivel(
   let lightmap: THREE.Texture | null = null;
   if (lmInfo) {
     // El lightmap se decodifica a mano en el shader (v^2.2), así que va sin espacio de color.
-    lightmap = cargarTexAsync(lmInfo.archivo, false, false);
+    lightmap = cargarTexAsync(lmInfo.archivo, false, false, false);
     lightmap.channel = 1;
     lightmap.wrapS = lightmap.wrapT = THREE.ClampToEdgeWrapping;
     lightmap.anisotropy = 1;
+    // Sin mipmaps: las cartas del lightmap están pegadas unas a otras y los niveles bajos mezclan
+    // cartas vecinas (el techo junto a una luminaria se llevaba la luz del suelo en vistas rasantes).
+    // El lightmap es de baja frecuencia: sin mipmaps apenas hay aliasing, y ocupa un 25 % menos.
+    lightmap.generateMipmaps = false;
+    lightmap.minFilter = THREE.LinearFilter;
   }
+
+  // Suciedad + averiada, empaquetadas en una textura de datos de la UV1.
+  const urlSuc = datos.suciedad ? base + datos.suciedad.archivo : null;
+  const urlAv = lmInfo?.averiada ? base + lmInfo.averiada : null;
+  const leerOpc = (url: string | null) => {
+    if (!url) return Promise.resolve(null);
+    empezar(url, 2);
+    return leerImagen(url).then(
+      (r) => { terminar(url, true); return r; },
+      (e) => { console.error(e); terminar(url, false); return null; },
+    );
+  };
+  const sucAvP = Promise.all([leerOpc(urlSuc), leerOpc(urlAv)]).then(([suc, av]) => {
+    const ref = suc ?? av;
+    if (!ref) return { tex: null, suc: false, av: false };
+    const n = ref.w * ref.h;
+    const ok = (x: typeof suc) => x && x.w === ref.w && x.h === ref.h ? x.px : null;
+    const tex = new THREE.DataTexture(empaquetarSucAv(ok(suc), ok(av), n), ref.w, ref.h, THREE.RGBAFormat);
+    tex.colorSpace = THREE.NoColorSpace;
+    tex.channel = 1;
+    tex.minFilter = THREE.LinearFilter; // sin mipmaps, como el lightmap (mismas cartas)
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+    tex.needsUpdate = true;
+    return { tex, suc: !!ok(suc), av: !!ok(av) };
+  });
 
   const urlGlb = base + 'estacion.glb';
   empezar(urlGlb, 4);
@@ -118,19 +230,21 @@ export async function cargarNivel(
     if (p && e.total) { p[0] = (4 * e.loaded) / e.total; avisar(urlGlb); }
   }).then((g) => { terminar(urlGlb, true); return g; }, (e) => { terminar(urlGlb, false); throw e; });
 
-  for (const s of datos.sondas ?? []) empezar(base + s.archivo, 2);
-  const sondasP = cargarSondas(datos, base, renderer, (url, ok) => terminar(url, ok));
+  // En calidad alta, panoramas HDR (unos 5 MB en total: la descarga sigue por debajo de 25 MB).
+  const hdr = calidad === 'alto';
+  for (const s of datos.sondas ?? []) empezar(base + s.archivo, hdr && s.hdr ? 8 : 2);
+  const sondasP = cargarSondas(datos, base, renderer, { hdr }, (url, ok) => terminar(url, ok));
 
-  const indiceParpadeo = elegirParpadeo(datos);
-  const [g, sondas] = await Promise.all([gltf, sondasP]);
-  const uniformes = crearUniformes(datos, sondas, indiceParpadeo);
-  const k = lmInfo?.k ?? 1;
+  const indiceParpadeo = indiceAveriada(datos);
+  const [g, sondas, sucAv] = await Promise.all([gltf, sondasP, sucAvP]);
+  const uniformes = crearUniformes(datos, sondas, indiceParpadeo, sucAv.tex);
+  const variante = varianteDeCalidad(calidad);
 
   const materiales = new Map<string, THREE.MeshStandardMaterial>();
-  const tex = { cargar: (ruta: string, srgb: boolean) => cargarTexAsync(ruta, srgb) };
+  const tex = { cargar: (ruta: string, srgb: boolean, atlas: boolean) => cargarTexAsync(ruta, srgb, atlas) };
   for (const [nombre, m] of Object.entries(datos.materiales ?? {})) {
-    const mat = crearMaterial(nombre, m, tex, lightmap, k, sondas[0]?.mapa ?? null);
-    parchear(mat, uniformes, sondas.length);
+    const { mat, propios } = crearMaterial(nombre, m, tex, lightmap, sondas[0]?.mapa ?? null);
+    parchear(mat, uniformes, propios, sondas.length, variante);
     materiales.set(nombre, mat);
   }
   await Promise.all(pendientes);
@@ -177,7 +291,15 @@ export async function cargarNivel(
     })),
     sinMaterial,
     lightmap: !!lightmap?.image,
+    lightmapAveriada: sucAv.av,
+    suciedad: sucAv.suc,
     sondas: sondas.length,
+    sondasHdr: sondas.filter((x) => x.hdr).length,
+    bytesSondas: sondas.reduce((a, x) => a + x.bytes, 0),
+    sondasSombreador: Math.min(sondas.length, MAX_SONDAS),
+    programas: new Set([...materiales.values()].map((m) => m.customProgramCacheKey())).size,
+    variante,
+    lecturas: lecturasPorPixel(sondas.length),
     texturas,
     fallidas,
   };
