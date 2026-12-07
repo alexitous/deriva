@@ -149,7 +149,8 @@ Se actualiza al cerrar cada tarea.
 - H0.7 — en curso
 - H1.2a — hecha por el orquestador: fusil M74-A «Cerbero» según el concepto de Alex, fusionado
 - H1.5 — hecha y fusionada: partida jugable con HUD, disparo y drones provisionales (publicada)
-- H1.4a (modelo del reptador), H1.2b (fusil en primera persona) — en curso
+- H1.2b — hecha y fusionada: fusil en primera persona (publicada). Pendiente: pantalla de munición mirando al jugador, manos, modelos de pistola y escopeta
+- H1.4a (modelo del reptador) — en curso
 - H0.8 — a la espera de H0.7
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)

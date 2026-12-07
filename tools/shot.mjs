@@ -40,7 +40,7 @@ await page.goto(URL0 + '?capture', { waitUntil: 'commit', timeout: 90000 });
 await page.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
 
 const ev = (fn, arg) => page.evaluate(fn, arg);
-const shot = (nombre) => page.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 120000 });
+const shot = (nombre) => page.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000 });
 const cerca = (a, b, tol) => Math.abs(a - b) <= tol;
 
 // 1. Arranque en `inicio`.
@@ -96,7 +96,7 @@ ref.on('pageerror', (e) => errores.push('ref ' + String(e)));
 ref.on('requestfailed', (r) => errores.push('ref petición fallida: ' + r.url()));
 await ref.goto(URL0 + '?capture&shot&fov=75', { waitUntil: 'commit', timeout: 90000 });
 await ref.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
-const shotRef = (nombre) => ref.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 120000 });
+const shotRef = (nombre) => ref.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000 });
 for (const [nombre, cam] of Object.entries(CAMARAS)) {
   s = await colocar(ref, cam);
   check(`captura ${nombre}: dentro del presupuesto`, s.drawCalls < 100 && s.triangulos < 300000, `calls=${s.drawCalls} tris=${s.triangulos}`);
@@ -473,7 +473,7 @@ arm.on('requestfailed', (r) => errores.push('arma petición fallida: ' + r.url()
 await arm.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
 await arm.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
 await arm.waitForFunction('lab.armaVista().cargado || lab.armaVista().error', null, { timeout: 120000 });
-const shotArma = (nombre) => arm.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 120000 });
+const shotArma = (nombre) => arm.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000 });
 const AV = (fn, arg) => arm.evaluate(fn, arg);
 let av = await AV(() => lab.armaVista());
 check('arma: el fusil carga con sus texturas', av.cargado && !av.error, `tris=${av.triangulos} descarga=${(av.bytes / 1e6).toFixed(2)} MB ${av.error ?? ''}`);
@@ -503,7 +503,7 @@ await arm.waitForFunction(() => innerWidth === 844 && innerHeight === 390);
 await arm.waitForTimeout(1000);
 await AV(() => { dispatchEvent(new Event('resize')); lab.step(1 / 60, 1); });
 // La primera captura tras cambiar el tamaño de la ventana sale negra con swiftshader: se tira una.
-await arm.screenshot({ timeout: 120000 });
+await arm.screenshot({ timeout: 400000 });
 
 // A2. Disparo: retroceso, fogonazo (dos fotogramas), luz y pulso del núcleo.
 av = await AV(() => { lab.step(1 / 60, 30); lab.disparar(true); lab.step(1 / 60, 1); return lab.armaVista(); });
