@@ -24,6 +24,28 @@ export interface ConfigMarcha {
   zancadaMax: number;
   /** Los dos trípodes (índices de pata). */
   grupos: readonly [readonly number[], readonly number[]];
+  /**
+   * Ritmo (opcional; por defecto el del reptador): zancada = `base`·escala + `porVel`·v, vuelo entre
+   * `vueloMin` y `vueloMax` s y altura del paso entre `altoMin` y `altoMax` (·escala).
+   */
+  ritmo?: Partial<RitmoMarcha>;
+}
+
+export interface RitmoMarcha {
+  base: number;
+  porVel: number;
+  vueloMin: number;
+  vueloMax: number;
+  altoMin: number;
+  altoMax: number;
+  /** Fracción de la zancada por delante del neutro a la que se posa el pie. */
+  adelanto: number;
+  /**
+   * Peso del error lateral (perpendicular a donde mira el dron) frente al longitudinal: con más de 1
+   * el pie da antes el paso cuando se queda de lado (piernas sin giro de cadera, como el coloso) y se
+   * posa menos de lado al andar de costado.
+   */
+  pesoLateral: number;
 }
 
 export interface Pie {
@@ -42,33 +64,39 @@ export const VUELO_MIN = 0.034;
 export const VUELO_MAX = 0.2;
 /** Fracción de la zancada por delante del neutro a la que se posa el pie. */
 const ADELANTO = 0.5;
+/** Ritmo del reptador (el de siempre). */
+export const RITMO_REPTADOR: RitmoMarcha = { base: 0.05, porVel: 0.09, vueloMin: VUELO_MIN, vueloMax: VUELO_MAX, altoMin: 0.03, altoMax: 0.06, adelanto: ADELANTO, pesoLateral: 1 };
 
 const clamp = (x: number, a: number, b: number) => (x < a ? a : x > b ? b : x);
 const suave = (x: number) => x * x * (3 - 2 * x);
 
 /** Zancada (m) para una velocidad (m/s): crece con ella hasta `max`. */
-export function zancada(v: number, escala: number, max: number): number {
-  return Math.min(max, 0.05 * escala + 0.09 * Math.max(0, v));
+export function zancada(v: number, escala: number, max: number, r: RitmoMarcha = RITMO_REPTADOR): number {
+  return Math.min(max, r.base * escala + r.porVel * Math.max(0, v));
 }
 
 /**
  * Duración del vuelo para una zancada y una velocidad: como mucho el tiempo de apoyo (así el otro
  * trípode cabe en él) y entre `VUELO_MIN` y `VUELO_MAX`.
  */
-export function duracionVuelo(s: number, v: number): number {
-  return clamp(s / Math.max(v, 1e-3), VUELO_MIN, VUELO_MAX);
+export function duracionVuelo(s: number, v: number, r: RitmoMarcha = RITMO_REPTADOR): number {
+  return clamp(s / Math.max(v, 1e-3), r.vueloMin, r.vueloMax);
 }
 
 export class Marcha {
   readonly pies: Pie[];
+  /** Pies que se han posado en el último `paso` (para el evento de pisada). */
+  readonly posados: number[] = [];
   /** Pasos (despegues de un trípode) desde que se colocó: sirve para medir la cadencia. */
   pasos = 0;
   /** Trípode en el aire (0 o 1), o -1, y su progreso (0-1). */
   grupoEnVuelo = -1;
   progreso = 0;
   private readonly neutro: V3 = [0, 0, 0];
+  readonly ritmo: RitmoMarcha;
 
   constructor(private readonly cfg: ConfigMarcha) {
+    this.ritmo = { ...RITMO_REPTADOR, ...cfg.ritmo };
     this.pies = cfg.neutros.map(() => ({ pos: [0, 0, 0], apoyado: true, t: 0, dur: 0, desde: [0, 0, 0], alto: 0 }));
   }
 
@@ -109,7 +137,13 @@ export class Marcha {
   private error(i: number, r: Raiz, vel: readonly [number, number] = [0, 0], t = 0): number {
     const n = this.neutroMundo(i, r, this.neutro);
     const p = this.pies[i].pos;
-    return Math.hypot(p[0] - n[0] - vel[0] * t, p[2] - n[2] - vel[1] * t);
+    const ex = p[0] - n[0] - vel[0] * t, ez = p[2] - n[2] - vel[1] * t;
+    const k = this.ritmo.pesoLateral;
+    if (k === 1) return Math.hypot(ex, ez);
+    // componentes respecto a la raíz: delante (-sin, -cos) y de lado (cos, -sin)
+    const c = Math.cos(r.yaw), s = Math.sin(r.yaw);
+    const lon = -ex * s - ez * c, lat = ex * c - ez * s;
+    return Math.hypot(lon, lat * k);
   }
 
   /**
@@ -120,6 +154,7 @@ export class Marcha {
    * media zancada por detrás: pasa en el suelo el tiempo en que el cuerpo avanza una zancada.
    */
   paso(dt: number, r: Raiz, vel: readonly [number, number], suelo = r.y): void {
+    this.posados.length = 0;
     if (!(dt > 0)) return;
     const cfg = this.cfg;
     const vLineal = Math.hypot(vel[0], vel[1]);
@@ -128,11 +163,12 @@ export class Marcha {
     const giro = this.yawPrevio === null ? 0 : Math.abs(envolverAng(r.yaw - this.yawPrevio)) / dt;
     this.yawPrevio = r.yaw;
     const v = vLineal + Math.min(giro, 20) * this.radioNeutro;
-    const S = zancada(v, cfg.escala, cfg.zancadaMax);
+    const rt = this.ritmo;
+    const S = zancada(v, cfg.escala, cfg.zancadaMax, rt);
     const n = this.neutro;
 
     const mitad = S * 0.5;
-    const vuelo = duracionVuelo(S, v);
+    const vuelo = duracionVuelo(S, v, rt);
 
     // 1. Pies en el aire: vuelan hacia el punto donde estará su neutro al posarse, más el adelanto.
     //    Si el otro trípode va a pasarse de media zancada antes de que este se pose, el vuelo se acorta.
@@ -152,11 +188,20 @@ export class Marcha {
       const k = clamp(p.t / p.dur, 0, 1);
       const resto = Math.max(0, p.dur - p.t);
       this.neutroMundo(i, r, n);
-      const lx = n[0] + vel[0] * resto + dx * S * ADELANTO;
-      const lz = n[2] + vel[1] * resto + dz * S * ADELANTO;
+      let ax = dx * S * rt.adelanto, az = dz * S * rt.adelanto;
+      if (rt.pesoLateral !== 1) {
+        // el adelanto de lado se reduce en la misma proporción
+        const c = Math.cos(r.yaw), sn = Math.sin(r.yaw);
+        const lon = -ax * sn - az * c, lat = (ax * c - az * sn) / rt.pesoLateral;
+        ax = -lon * sn + lat * c;
+        az = -lon * c - lat * sn;
+      }
+      const lx = n[0] + vel[0] * resto + ax;
+      const lz = n[2] + vel[1] * resto + az;
       if (k >= 1) {
         p.pos[0] = lx; p.pos[1] = suelo; p.pos[2] = lz;
         p.apoyado = true;
+        this.posados.push(i);
         continue;
       }
       const s = suave(k);
@@ -177,12 +222,12 @@ export class Marcha {
       let lanzar = false, dur = vuelo;
       if (pedido >= 0) {
         lanzar = true;
-        dur = Math.min(vuelo, 0.12);
+        dur = Math.min(vuelo, Math.max(0.12, rt.vueloMin));
       } else if (v > 0.05) {
         if (e1 > mitad || this.errorGrupo(otro, r, vel, vuelo) > mitad) {
           lanzar = true;
-          while (dur > VUELO_MIN && this.errorGrupo(otro, r, vel, dur) > mitad) dur *= 0.8;
-          dur = Math.max(VUELO_MIN, dur);
+          while (dur > rt.vueloMin && this.errorGrupo(otro, r, vel, dur) > mitad) dur *= 0.8;
+          dur = Math.max(rt.vueloMin, dur);
         }
       } else if (e1 > 0.03 * cfg.escala) {
         lanzar = true; // parado: recoloca los pies descolocados, un trípode cada vez
@@ -196,7 +241,7 @@ export class Marcha {
     // Emergencia: un pie apoyado demasiado lejos no espera a su trípode.
     const lim = 0.5 * cfg.zancadaMax * 1.25;
     for (let i = 0; i < this.pies.length; i++) {
-      if (this.pies[i].apoyado && this.error(i, r, vel, dt) > lim) this.despegar([i], VUELO_MIN);
+      if (this.pies[i].apoyado && this.error(i, r, vel, dt) > lim) this.despegar([i], rt.vueloMin);
     }
 
     // Estado para el balanceo del cuerpo.
@@ -232,6 +277,7 @@ export class Marcha {
 
   private despegar(indices: readonly number[], dur: number): void {
     const e = this.cfg.escala;
+    const rt = this.ritmo;
     for (const i of indices) {
       const p = this.pies[i];
       if (!p.apoyado) continue;
@@ -239,7 +285,7 @@ export class Marcha {
       p.t = 0;
       p.dur = dur;
       p.desde[0] = p.pos[0]; p.desde[1] = p.pos[1]; p.desde[2] = p.pos[2];
-      p.alto = clamp(0.03 * e + 0.12 * dur, 0.03 * e, 0.06 * e);
+      p.alto = clamp(rt.altoMin * e + 0.12 * dur, rt.altoMin * e, rt.altoMax * e);
     }
   }
 }

@@ -10,6 +10,10 @@ import type { Vista } from '../vista/vista';
 import { VistaProvisional } from '../vista/provisional';
 import { VistaArma } from '../vista/arma';
 import { VistaReptadores } from '../vista/enemigos/reptadores';
+import { VistaEscupidores } from '../vista/enemigos/escupidores';
+import { VistaColosos } from '../vista/enemigos/colosos';
+import { EfectosDrones } from '../vista/enemigos/efectos';
+import { Azar } from '../sim/azar';
 import { Hud } from '../interfaz/hud';
 import { Pantallas } from '../interfaz/pantallas';
 import { Tienda } from '../interfaz/tienda';
@@ -88,7 +92,21 @@ export function instalarCombate(d: DepsCombate) {
   const juego = new Juego(d.datos, { almacen: almacenMarcaLocal() });
   const provisional = new VistaProvisional();
   d.vista.anadir(provisional.grupo);
+  // Escupidor y coloso con su modelo (H2.3c), con sombras, halos y chispas compartidos con el reptador.
+  // El escupidor se anima antes que la vista provisional: sus proyectiles se dibujan desde la boca real.
+  const efectos = new EfectosDrones(24, new Azar(0x5ba7), 320);
+  d.vista.anadir(efectos.grupo);
+  const escupidores = new VistaEscupidores(d.vista, d.datos, efectos);
+  const colosos = new VistaColosos(d.vista, d.datos, efectos);
+  d.vista.anadir(escupidores.grupo);
+  d.vista.anadir(colosos.grupo);
+  d.vista.alDibujar((cam, t) => escupidores.actualizar(cam, t));
+  d.vista.alDibujar((cam, t) => colosos.actualizar(cam, t));
+  provisional.ajusteProyectil = (id, pos, out) => escupidores.ajustarProyectil(id, pos, out);
   d.vista.alDibujar((cam, t) => provisional.actualizar(cam, t));
+  // última cámara dibujada (para que las pruebas sepan dónde cae un punto en pantalla)
+  let camara: import('three').PerspectiveCamera | null = null;
+  d.vista.alDibujar((cam) => { camara = cam; });
   // Arma en primera persona (H1.2b): su fogonazo sustituye al provisional, que se saca de la vista.
   const arma = new VistaArma(d.vista, d.datos, d.jugador);
   provisional.grupo.getObjectByName('fogonazo')?.layers.set(31);
@@ -97,10 +115,13 @@ export function instalarCombate(d: DepsCombate) {
   // Las trazadoras salen de la boca real del arma.
   provisional.origenTrazas = (cam, out) => arma.bocaEnMundo(cam, out);
   // Reptador con su modelo (H1.4b): la vista provisional deja de dibujarlo si carga.
-  const reptadores = new VistaReptadores(d.vista, d.datos);
+  const reptadores = new VistaReptadores(d.vista, d.datos, efectos);
   d.vista.anadir(reptadores.grupo);
   d.vista.alDibujar((cam, t) => reptadores.actualizar(cam, t));
   void reptadores.cargar(import.meta.env.BASE_URL + 'enemigos/').then((ok) => { if (ok) provisional.ocultar.add('reptador'); });
+  // Si un modelo no carga se sigue viendo su forma provisional.
+  void escupidores.cargar(import.meta.env.BASE_URL + 'enemigos/').then((ok) => { if (ok) provisional.ocultar.add('escupidor'); });
+  void colosos.cargar(import.meta.env.BASE_URL + 'enemigos/').then((ok) => { if (ok) provisional.ocultar.add('coloso'); });
   const hud = new Hud();
   const raton = () => !d.tactil && !d.captura;
   const bloquear = () => { if (raton() && document.pointerLockElement !== d.lienzo) d.lienzo.requestPointerLock?.(); };
@@ -137,6 +158,8 @@ export function instalarCombate(d: DepsCombate) {
     provisional.limpiar();
     arma.limpiar();
     reptadores.limpiar();
+    escupidores.limpiar();
+    colosos.limpiar();
   }
   function pausar(on: boolean): void {
     juego.pausar(on);
@@ -183,6 +206,11 @@ export function instalarCombate(d: DepsCombate) {
     armaVista: arma,
     /** Reptadores con su modelo. */
     reptadores,
+    /** Escupidores y colosos con su modelo. */
+    escupidores,
+    colosos,
+    /** Sombras, halos y chispas de todos los drones. */
+    efectos,
     /** Órdenes de combate (gatillo, recarga, arma). */
     controles: d.combate,
     /** Ayuda de puntería: factor de la velocidad de giro táctil. */
@@ -202,6 +230,8 @@ export function instalarCombate(d: DepsCombate) {
       provisional.recibir(juego.partida, ev);
       arma.recibir(juego.partida, ev);
       reptadores.recibir(juego.partida, ev);
+      escupidores.recibir(juego.partida, ev);
+      colosos.recibir(juego.partida, ev);
       hud.actualizar(juego, ev, tiempo, provisional.escalaMira, d.jugador.vel > UMBRAL_MOVIENDOSE);
       if (juego.fase !== faseAnterior) {
         if (juego.fase === 'fin') { soltarPuntero(); d.combate.soltarTodo(); }
@@ -227,6 +257,10 @@ export function instalarCombate(d: DepsCombate) {
       arma.limpiar();
       reptadores.recibir(null, []);
       reptadores.limpiar();
+      escupidores.recibir(null, []);
+      escupidores.limpiar();
+      colosos.recibir(null, []);
+      colosos.limpiar();
       tienda.abierta = false;
       tienda.actualizar();
       pantallas.actualizar();
@@ -258,6 +292,31 @@ export function instalarCombate(d: DepsCombate) {
     arma(n: number | ArmaId): void {
       const i = typeof n === 'number' ? n - 1 : ARMAS_ORDEN.indexOf(n);
       if (i >= 0) d.combate.pedirArma(i);
+    },
+
+    /** Punto del mundo en píxeles CSS del lienzo con la última cámara dibujada (null si queda detrás). */
+    proyectar(p: Vec3): [number, number] | null {
+      if (!camara) return null;
+      const c = camara as import('three').PerspectiveCamera;
+      c.updateMatrixWorld();
+      const e = c.matrixWorldInverse.elements, pr = c.projectionMatrix.elements;
+      const x = e[0] * p[0] + e[4] * p[1] + e[8] * p[2] + e[12];
+      const y = e[1] * p[0] + e[5] * p[1] + e[9] * p[2] + e[13];
+      const z = e[2] * p[0] + e[6] * p[1] + e[10] * p[2] + e[14];
+      if (z >= 0) return null;
+      const nx = (pr[0] * x + pr[8] * z) / -z, ny = (pr[5] * y + pr[9] * z) / -z;
+      const r = d.lienzo.getBoundingClientRect();
+      return [r.left + (nx * 0.5 + 0.5) * r.width, r.top + (0.5 - ny * 0.5) * r.height];
+    },
+
+    /** Daña un dron (pruebas): `espalda` hace que el golpe llegue desde detrás (punto débil del coloso). */
+    danar(id: number, cantidad: number, espalda = false): boolean {
+      const dr = juego.partida?.gestor.drones.find((x) => x.id === id && x.vivo);
+      if (!dr) return false;
+      const s = espalda ? 1 : -1;
+      const punto: Vec3 = [dr.centro[0] + s * Math.sin(dr.yaw) * 2, dr.centro[1], dr.centro[2] + s * Math.cos(dr.yaw) * 2];
+      dr.recibirDano(cantidad, punto);
+      return true;
     },
 
     /** Mira hacia un punto desde los ojos del jugador. */

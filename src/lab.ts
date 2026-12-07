@@ -7,6 +7,8 @@ import type { NivelCalidad } from './vista/calidad';
 import type { EstadoNivel } from './vista/nivel';
 import type { EstadoArmaVista } from './vista/arma';
 import type { EstadoReptadores } from './vista/enemigos/reptadores';
+import type { EstadoEscupidores } from './vista/enemigos/escupidores';
+import type { EstadoColosos } from './vista/enemigos/colosos';
 import type { CombateMontado, ResumenPartida } from './juego/montaje';
 import type { ArmaId } from './sim/datos/armas';
 import type { TipoEnemigo } from './sim/datos/enemigos';
@@ -99,7 +101,24 @@ export interface Lab {
    * entre pasos, distancia pie-apoyo, pies apoyados y milisegundos de CPU de la animación.
    */
   pasosReptadores(n: number): { deslizamiento: number; errorPies: number; apoyadosMin: number; apoyadosMax: number; msMedia: number; msMax: number };
+  /** Escupidores con su modelo: carga, drones, pies, depósito, retroceso, proyectil y coste. */
+  escupidores(): EstadoEscupidores & { provisionalOculto: boolean };
+  /** Colosos con su modelo: carga, drones, pies, núcleo, golpe y sacudidas. */
+  colosos(): EstadoColosos & { provisionalOculto: boolean };
+  /**
+   * Como `pasosReptadores`, pero animando los tres tipos en cada paso (sin dibujar). Devuelve lo peor
+   * de cada tipo y la suma de milisegundos de CPU de las tres animaciones.
+   */
+  pasosEnemigos(n: number): Record<'reptador' | 'escupidor' | 'coloso', MedidaPasos> & { msMedia: number; msMax: number };
+  /** Daña un dron vivo (pruebas). `espalda`: el impacto llega por detrás (punto débil del coloso). */
+  danar(id: number, cantidad: number, espalda?: boolean): boolean;
+  /** Punto del mundo en píxeles CSS con la última cámara dibujada (null si queda detrás). */
+  proyectar(x: number, y: number, z: number): [number, number] | null;
+  /** Sacudida (0-1) que notaría la cámara ahora por las pisadas y golpes de los colosos. */
+  sacudida(): number;
 }
+
+export interface MedidaPasos { deslizamiento: number; errorPies: number; apoyadosMin: number; apoyadosMax: number; msMedia: number; msMax: number; peorPie: string }
 
 declare global {
   interface Window { lab: Lab }
@@ -271,6 +290,55 @@ export function instalarLab(d: Deps): void {
         res.msMax = Math.max(res.msMax, e.ms);
       }
       return res;
+    },
+    escupidores() {
+      return { ...d.combate.escupidores.estado(), provisionalOculto: d.combate.provisional.ocultar.has('escupidor') };
+    },
+    colosos() {
+      return { ...d.combate.colosos.estado(), provisionalOculto: d.combate.provisional.ocultar.has('coloso') };
+    },
+    pasosEnemigos(n) {
+      const c = d.combate;
+      const vistas = { reptador: c.reptadores, escupidor: c.escupidores, coloso: c.colosos } as const;
+      const cam = new THREE.PerspectiveCamera();
+      cam.rotation.order = 'YXZ';
+      let t = Math.max(c.reptadores.ultimoTiempo, c.escupidores.ultimoTiempo, c.colosos.ultimoTiempo);
+      const nueva = (): MedidaPasos => ({ deslizamiento: 0, errorPies: 0, apoyadosMin: Infinity, apoyadosMax: 0, msMedia: 0, msMax: 0, peorPie: '' });
+      const res = { reptador: nueva(), escupidor: nueva(), coloso: nueva(), msMedia: 0, msMax: 0 };
+      for (let i = 0; i < n; i++) {
+        d.avanzar(1 / 60);
+        t += 1 / 60;
+        c.dibujar(t);
+        cam.position.set(...d.jugador.ojos);
+        cam.rotation.set(d.jugador.pitch, d.jugador.yaw, 0);
+        cam.updateMatrixWorld();
+        let ms = 0;
+        for (const k of ['escupidor', 'coloso', 'reptador'] as const) {
+          vistas[k].actualizar(cam, t);
+          const e = vistas[k].estado();
+          const r = res[k];
+          if (e.errorPies > r.errorPies) r.peorPie = e.peorPie;
+          r.deslizamiento = Math.max(r.deslizamiento, e.deslizamiento);
+          r.errorPies = Math.max(r.errorPies, e.errorPies);
+          r.apoyadosMin = Math.min(r.apoyadosMin, e.apoyados);
+          r.apoyadosMax = Math.max(r.apoyadosMax, e.apoyados);
+          r.msMedia += e.ms / n;
+          r.msMax = Math.max(r.msMax, e.ms);
+          ms += e.ms;
+        }
+        res.msMedia += ms / n;
+        res.msMax = Math.max(res.msMax, ms);
+      }
+      return res;
+    },
+    danar(id, cantidad, espalda = false) {
+      return d.combate.danar(id, cantidad, espalda);
+    },
+    proyectar(x, y, z) {
+      return d.combate.proyectar([x, y, z]);
+    },
+    sacudida() {
+      return d.combate.colosos.sacudidaEn(d.jugador.ojos);
     },
   };
 }

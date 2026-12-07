@@ -1,15 +1,14 @@
 // Jerarquía del reptador calculada en CPU: de la raíz, la pose y los ángulos de las patas salen las
-// 23 matrices de mundo (una por malla), sin nodos de three por dron.
+// 23 matrices de mundo (una por malla), sin nodos de three por dron. Las partes, sus índices y la
+// raíz son los de la jerarquía común (`jerarquia.ts`).
 import * as THREE from 'three';
 import type { DatosReptador } from './datos';
+import { Jerarquia, type NodoJerarquia } from './jerarquia';
 import type { Pata } from './ik';
 import type { PoseReptador } from './animacion';
 
 /** Una malla del modelo: nombre, padre (índice en `partes`, -1 = cuerpo) y pivote relativo al padre. */
-export interface ParteEsqueleto {
-  nombre: string;
-  padre: number;
-  pivote: THREE.Vector3;
+export interface ParteEsqueleto extends NodoJerarquia {
   /** Qué la mueve. */
   tipo: 'cuerpo' | 'cabeza' | 'brazo_i' | 'brazo_d' | 'testigo' | 'coxa' | 'femur' | 'tibia';
   pata: number;
@@ -25,57 +24,46 @@ const X = new THREE.Vector3(1, 0, 0);
 const Y = new THREE.Vector3(0, 1, 0);
 const UNO = new THREE.Vector3(1, 1, 1);
 
-export class Esqueleto {
-  readonly partes: ParteEsqueleto[] = [];
-  /** Índice de cada nombre de malla. */
-  readonly indice = new Map<string, number>();
+/** Orden de las 23 mallas: cuerpo, cabeza, brazos, testigo y, por pata, coxa, fémur y tibia. */
+function orden(datos: DatosReptador): { nombres: string[]; info: Map<string, { tipo: ParteEsqueleto['tipo']; pata: number }> } {
+  const nombres: string[] = [];
+  const info = new Map<string, { tipo: ParteEsqueleto['tipo']; pata: number }>();
+  const anadir = (n: string, tipo: ParteEsqueleto['tipo'], pata = -1) => { nombres.push(n); info.set(n, { tipo, pata }); };
+  anadir('cuerpo', 'cuerpo');
+  anadir('cabeza', 'cabeza');
+  anadir('brazo_i', 'brazo_i');
+  anadir('brazo_d', 'brazo_d');
+  anadir('testigo', 'testigo');
+  for (const pt of datos.patas) {
+    const [c, f, t] = pt.nodos;
+    anadir(c, 'coxa', pt.indice);
+    anadir(f, 'femur', pt.indice);
+    anadir(t, 'tibia', pt.indice);
+  }
+  return { nombres, info };
+}
+
+export class Esqueleto extends Jerarquia<ParteEsqueleto> {
   readonly pivoteCuerpo: THREE.Vector3;
   readonly ojo: THREE.Vector3;
   readonly testigoLuz: THREE.Vector3;
   private readonly ejes: THREE.Vector3[];
   private readonly pies: THREE.Vector3[];
-  private readonly tmp = new THREE.Matrix4();
+  private readonly m4 = new THREE.Matrix4();
   private readonly q = new THREE.Quaternion();
   private readonly q2 = new THREE.Quaternion();
   private readonly v = new THREE.Vector3();
   private readonly e = new THREE.Euler(0, 0, 0, 'YXZ');
 
   constructor(datos: DatosReptador, private readonly patas: Pata[]) {
-    const p = datos.partes;
-    this.pivoteCuerpo = new THREE.Vector3(...p.cuerpo.pivote);
-    const anadir = (nombre: string, padre: string | null, tipo: ParteEsqueleto['tipo'], pata = -1) => {
-      this.indice.set(nombre, this.partes.length);
-      this.partes.push({
-        nombre,
-        padre: padre ? this.indice.get(padre)! : -1,
-        pivote: new THREE.Vector3(...p[nombre].pivote),
-        tipo,
-        pata,
-      });
-    };
-    anadir('cuerpo', null, 'cuerpo');
-    anadir('cabeza', 'cuerpo', 'cabeza');
-    anadir('brazo_i', 'cuerpo', 'brazo_i');
-    anadir('brazo_d', 'cuerpo', 'brazo_d');
-    anadir('testigo', 'cuerpo', 'testigo');
-    for (const pt of datos.patas) {
-      const [c, f, t] = pt.nodos;
-      anadir(c, 'cuerpo', 'coxa', pt.indice);
-      anadir(f, c, 'femur', pt.indice);
-      anadir(t, f, 'tibia', pt.indice);
-    }
+    const { nombres, info } = orden(datos);
+    super(datos, nombres, (n) => info.get(n)!);
+    this.pivoteCuerpo = new THREE.Vector3(...datos.partes.cuerpo.pivote);
     this.ejes = patas.map((pt) => new THREE.Vector3(...pt.eje).normalize());
     this.pies = patas.map((pt) => new THREE.Vector3(...pt.pie));
     this.ojo = new THREE.Vector3(...datos.puntos.ojo.pos);
     this.testigoLuz = new THREE.Vector3(...datos.puntos.testigo_luz.pos);
   }
-
-  /** Matriz de la raíz: posición, guiñada y escala uniforme. */
-  raiz(x: number, y: number, z: number, yaw: number, esc: number, out: THREE.Matrix4): THREE.Matrix4 {
-    this.q.setFromAxisAngle(Y, yaw);
-    return out.compose(this.v.set(x, y, z), this.q, this.v2.set(esc, esc, esc));
-  }
-  private readonly v2 = new THREE.Vector3();
 
   /** Matriz de mundo del cuerpo para una raíz y una pose. */
   cuerpo(raiz: THREE.Matrix4, pose: PoseReptador, out: THREE.Matrix4): THREE.Matrix4 {
@@ -83,15 +71,15 @@ export class Esqueleto {
     this.e.set(c.cabeceo, c.guinada, c.alabeo, 'YXZ');
     this.q.setFromEuler(this.e);
     this.v.set(this.pivoteCuerpo.x + c.x, this.pivoteCuerpo.y + c.y, this.pivoteCuerpo.z + c.z);
-    this.tmp.compose(this.v, this.q, UNO);
-    return out.multiplyMatrices(raiz, this.tmp);
+    this.m4.compose(this.v, this.q, UNO);
+    return out.multiplyMatrices(raiz, this.m4);
   }
 
   /**
    * Las 23 matrices de mundo en `out` (en el orden de `partes`) a partir de la del cuerpo, la pose
    * de cabeza, brazos y testigo, y los ángulos de cada pata.
    */
-  componer(cuerpo: THREE.Matrix4, pose: PoseReptador, patas: readonly AngulosPatas[], out: THREE.Matrix4[]): void {
+  componerPose(cuerpo: THREE.Matrix4, pose: PoseReptador, patas: readonly AngulosPatas[], out: THREE.Matrix4[]): void {
     for (let i = 0; i < this.partes.length; i++) {
       const p = this.partes[i];
       const m = out[i];
@@ -119,8 +107,8 @@ export class Esqueleto {
         default:
           this.q.identity();
       }
-      this.tmp.compose(p.pivote, this.q, UNO);
-      m.multiplyMatrices(out[p.padre], this.tmp);
+      this.m4.compose(p.pivote, this.q, UNO);
+      m.multiplyMatrices(out[p.padre], this.m4);
     }
   }
 
