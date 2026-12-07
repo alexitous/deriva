@@ -24,7 +24,15 @@ export interface Sonda {
    * cada eje: [+x, -x, +y, -y, +z, -z] («cubo ambiente»). Sirve para normalizar los reflejos con el lightmap.
    */
   cubo: number[];
+  /**
+   * El mismo panorama como cubo con mipmaps normales (`TAM_CUBO`² por cara): el sombreador barato
+   * lo lee con una sola lectura trilineal (el PMREM son dos lecturas y mucha aritmética).
+   */
+  cuboMip: THREE.Texture | null;
 }
+
+/** Lado de cada cara del cubo con mipmaps de las sondas (mip más alto = log2). */
+export const TAM_CUBO = 128;
 
 /** Saturados que no apuntan a ninguna luminaria: pantallas y tiras de luz (se realzan un poco). */
 const REALCE_OTROS = 2;
@@ -184,13 +192,23 @@ export async function cargarSondas(
       const { tex, bytes, hdr, cubo } = await fuentes[i];
       tex.mapping = THREE.EquirectangularReflectionMapping;
       tex.colorSpace = THREE.LinearSRGBColorSpace;
-      tex.magFilter = tex.minFilter = THREE.LinearFilter;
-      tex.generateMipmaps = false;
+      // con mipmaps: así el cubo que se saca de él también los lleva (three copia estos ajustes)
+      tex.magFilter = THREE.LinearFilter;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.generateMipmaps = true;
       tex.needsUpdate = true;
       const rt = pmrem.fromEquirectangular(tex);
+      let cuboMip: THREE.Texture | null = null;
+      try {
+        const c = new THREE.WebGLCubeRenderTarget(TAM_CUBO, { type: THREE.HalfFloatType, depthBuffer: false });
+        c.fromEquirectangularTexture(renderer, tex);
+        cuboMip = c.texture;
+      } catch (e) {
+        console.error(e);
+      }
       tex.dispose();
       const paralaje = s.caja ? { min: [...s.caja.min] as Vec3, max: [...s.caja.max] as Vec3 } : cajas[i];
-      sondas.push({ pos: s.pos, caja: cajas[i], paralaje, mapa: rt.texture, hdr, bytes, cubo });
+      sondas.push({ pos: s.pos, caja: cajas[i], paralaje, mapa: rt.texture, hdr, bytes, cubo, cuboMip });
       avisar(base + s.archivo, true);
     } catch (e) {
       console.error(e);

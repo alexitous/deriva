@@ -1,4 +1,5 @@
-// Posprocesado: la escena se dibuja en un búfer lineal de media precisión; una cadena corta de
+// Posprocesado: la escena se dibuja en un búfer lineal de coma flotante (R11G11B10 si la GPU puede
+// dibujar en él: la mitad de memoria y de ancho de banda que RGBA16F); una cadena corta de
 // bloom (solo lo que pasa del umbral: luminarias, pantallas y tiras de luz; el umbral está en
 // radiancia de escena, antes de la exposición 2, y lo pasan los textos claros de las pantallas) y una pasada final combinada con
 // exposición, tone mapping AgX, viñeta, grano y aberración cromática.
@@ -19,11 +20,22 @@ function triangulo(): THREE.BufferGeometry {
 }
 
 const NIVELES_BLOOM = 5;
+/** Bloom reducido (calidad media): empieza a un cuarto de resolución (nivel 1) y usa tres niveles. */
+const PRIMERO_REDUCIDO = 1;
+const NIVELES_REDUCIDO = 3;
 
 export interface OpcionesPost {
   bloom: boolean;
+  /** Bloom a un cuarto de resolución y con tres niveles. */
+  bloomReducido?: boolean;
   efectos: boolean;
   msaa: number;
+}
+
+/** Formato de los búferes intermedios: R11G11B10 si se puede dibujar en él, si no RGBA16F. */
+export function formatoBufer(gl: WebGL2RenderingContext | null): { type: THREE.TextureDataType; format: THREE.PixelFormat; nombre: string } {
+  if (gl?.getExtension('EXT_color_buffer_float')) return { type: THREE.UnsignedInt101111Type, format: THREE.RGBFormat, nombre: 'R11G11B10F' };
+  return { type: THREE.HalfFloatType, format: THREE.RGBAFormat, nombre: 'RGBA16F' };
 }
 
 export class Post {
@@ -36,16 +48,20 @@ export class Post {
   private readonly matBajar: THREE.ShaderMaterial;
   private readonly matSubir: THREE.ShaderMaterial;
   readonly matFinal: THREE.ShaderMaterial;
-  private op: OpcionesPost = { bloom: true, efectos: true, msaa: 4 };
+  private op: OpcionesPost = { bloom: true, bloomReducido: false, efectos: true, msaa: 4 };
   private w = 1;
   private h = 1;
+  /** Formato de los búferes (para el diagnóstico). */
+  readonly formato: string;
 
-  constructor() {
+  constructor(gl: WebGL2RenderingContext | null = null) {
+    const f = formatoBufer(gl);
+    this.formato = f.nombre;
     const rt = (w: number, h: number) => new THREE.WebGLRenderTarget(w, h, {
-      type: THREE.HalfFloatType, format: THREE.RGBAFormat, depthBuffer: false,
+      type: f.type, format: f.format, depthBuffer: false,
       minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, generateMipmaps: false,
     });
-    this.escena = new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, depthBuffer: true, samples: 4 });
+    this.escena = new THREE.WebGLRenderTarget(1, 1, { type: f.type, format: f.format, depthBuffer: true, samples: 4 });
     for (let i = 0; i < NIVELES_BLOOM; i++) { this.bajada.push(rt(1, 1)); this.subida.push(rt(1, 1)); }
 
     this.matUmbral = new THREE.ShaderMaterial({
@@ -170,6 +186,12 @@ export class Post {
     }
   }
 
+  /** Suelta la memoria de la GPU de todos los búferes (sin posprocesado no se usan; three los recrea al volver). */
+  liberar(): void {
+    this.escena.dispose();
+    for (const rt of [...this.bajada, ...this.subida]) rt.dispose();
+  }
+
   tamaño(w: number, h: number): void {
     w = Math.max(1, Math.round(w));
     h = Math.max(1, Math.round(h));
@@ -196,18 +218,22 @@ export class Post {
   /** Aplica el bloom y la pasada final a la pantalla. La escena ya debe estar en `this.escena`. */
   terminar(r: THREE.WebGLRenderer, tiempo: number): void {
     if (this.op.bloom) {
+      // completo: umbral a ½ y cinco niveles; reducido: umbral a ¼ y tres niveles
+      const p0 = this.op.bloomReducido ? PRIMERO_REDUCIDO : 0;
+      const ult = this.op.bloomReducido ? PRIMERO_REDUCIDO + NIVELES_REDUCIDO - 1 : NIVELES_BLOOM - 1;
       const u = this.matUmbral.uniforms;
       u.tFuente.value = this.escena.texture;
+      // cuatro muestras bilineales a ±1 téxel: un bloque 4×4 de la escena (un téxel a ¼ de resolución)
       u.uTexel.value.set(1 / this.w, 1 / this.h);
-      this.pasada(r, this.matUmbral, this.bajada[0]);
-      for (let i = 1; i < NIVELES_BLOOM; i++) {
+      this.pasada(r, this.matUmbral, this.bajada[p0]);
+      for (let i = p0 + 1; i <= ult; i++) {
         const f = this.bajada[i - 1];
         this.matBajar.uniforms.tFuente.value = f.texture;
         this.matBajar.uniforms.uTexel.value.set(1 / f.width, 1 / f.height);
         this.pasada(r, this.matBajar, this.bajada[i]);
       }
-      let fuente = this.bajada[NIVELES_BLOOM - 1];
-      for (let i = NIVELES_BLOOM - 2; i >= 0; i--) {
+      let fuente = this.bajada[ult];
+      for (let i = ult - 1; i >= p0; i--) {
         const s = this.matSubir.uniforms;
         s.tFuente.value = fuente.texture;
         s.tBase.value = this.bajada[i].texture;
@@ -215,7 +241,7 @@ export class Post {
         this.pasada(r, this.matSubir, this.subida[i]);
         fuente = this.subida[i];
       }
-      this.matFinal.uniforms.tBloom.value = this.subida[0].texture;
+      this.matFinal.uniforms.tBloom.value = this.subida[p0].texture;
     }
     this.matFinal.uniforms.uTiempo.value = tiempo;
     this.matFinal.uniforms.tEscena.value = this.escena.texture;

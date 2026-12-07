@@ -102,6 +102,18 @@ export class Linterna {
     this.luz.castShadow = this.encendida && on;
   }
 
+  /**
+   * Uniformes de la linterna para el sombreador barato del nivel: posición, dirección, color ×
+   * intensidad (negro si está apagada) y cono (coseno del borde, 1 / tan del semiángulo, alcance).
+   */
+  aUniformes(pos: THREE.Vector3, dir: THREE.Vector3, color: THREE.Color, cono: THREE.Vector3): void {
+    const l = this.luz;
+    pos.copy(l.position);
+    dir.subVectors(l.target.position, l.position).normalize();
+    color.copy(l.color).multiplyScalar(this.encendida ? this.intensidad : 0);
+    cono.set(Math.cos(l.angle), 1 / Math.tan(l.angle), l.distance);
+  }
+
   /** Coloca la linterna un poco a la derecha y por debajo de los ojos, apuntando a donde mira la cámara. */
   seguir(camara: THREE.Camera): void {
     camara.getWorldDirection(this.adelante);
@@ -126,6 +138,14 @@ export class Baliza {
     this.luz = new THREE.SpotLight(new THREE.Color(l.color[0], l.color[1], l.color[2]), 5, 5.5, 0.7, 0.8, 2);
     this.luz.position.copy(this.centro);
     escena.add(this.luz, this.luz.target);
+  }
+
+  /**
+   * Luz por píxel de la baliza: solo en calidad alta. Apagada se saca de las luces de la escena
+   * (`visible`), así que los programas que la usaban se recompilan una vez al cambiar de calidad.
+   */
+  activar(on: boolean): void {
+    this.luz.visible = on;
   }
 
   /** Devuelve el pulso (0-1) para modular el emisivo del piloto. */

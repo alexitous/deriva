@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import datos from '../nivel/estacion.json';
-import { ATLAS, lodMaximoAtlas, MARGEN_ATLAS, PINTADOS, varianteDeCalidad } from './materiales';
+import { ATLAS, lecturasBarato, lecturasEstandar, lodMaximoAtlas, MARGEN_ATLAS, PINTADOS, varianteDeCalidad } from './materiales';
 
 describe('materiales del nivel', () => {
   it('el mipmap de los atlas no pasa del nivel en que el filtrado sale del margen de la celda', () => {
@@ -16,9 +16,15 @@ describe('materiales del nivel', () => {
     for (const n of [...ATLAS, ...PINTADOS]) expect(nombres).toContain(n);
   });
 
-  it('en calidad baja se quitan el paralaje y la suciedad sobre los reflejos', () => {
+  it('el sombreador estándar (alto) lleva paralaje y suciedad sobre los reflejos', () => {
     expect(varianteDeCalidad('alto')).toEqual({ paralaje: true, sucReflejos: true });
-    expect(varianteDeCalidad('medio')).toEqual({ paralaje: true, sucReflejos: true });
-    expect(varianteDeCalidad('bajo')).toEqual({ paralaje: false, sucReflejos: false });
+  });
+
+  it('lecturas de textura por píxel: alto con sondas PMREM (dos lecturas cada una), barato 4 en bajo y 6 en medio', () => {
+    expect(lecturasEstandar(4)).toEqual([6, 12]);
+    expect(lecturasEstandar(4, { paralaje: true, sucReflejos: true, sondas: false })).toEqual([4, 4]);
+    expect(lecturasEstandar(4, { paralaje: true, sucReflejos: true, normales: false, suciedad: false })).toEqual([4, 10]);
+    expect(lecturasBarato(false)).toBe(4);
+    expect(lecturasBarato(true)).toBe(6);
   });
 });
