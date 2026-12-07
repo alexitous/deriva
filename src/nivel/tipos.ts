@@ -61,8 +61,12 @@ export interface DatosNivel {
   /** Notas del generador para el visor. */
   notas?: string;
   materiales?: Record<string, MaterialNivel>;
-  /** Puntos donde pueden aparecer enemigos. Si faltan, la partida genera unos de reserva. */
-  apariciones?: { pos: Vec3; zona: string }[];
+  /**
+   * Puntos donde pueden aparecer enemigos. Si faltan, la partida genera unos de reserva.
+   * `radioLibre`: distancia en planta (m) al obstáculo más cercano a la altura de un dron; un tipo
+   * solo aparece donde cabe su radio más una holgura (ver `sim/partida/apariciones.ts`).
+   */
+  apariciones?: { pos: Vec3; zona: string; radioLibre?: number }[];
   /** Terminales de compra: `pos` en el suelo, delante de la pantalla (la tienda mide desde ahí). */
   terminales?: { pos: Vec3; nombre: string }[];
 }

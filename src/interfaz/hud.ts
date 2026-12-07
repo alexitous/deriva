@@ -1,5 +1,6 @@
 import './hud.css';
 import type { Juego, EventoJuego } from '../juego/juego';
+import type { Flecha } from './senales';
 
 /** Segundos que dura cada efecto del HUD (en tiempo de juego, para que `?capture` los reproduzca). */
 const T_IMPACTO = 0.16;
@@ -8,6 +9,9 @@ const T_AVISO = 2.6;
 /** Aviso pequeño de recogida o compra. */
 const T_RECOGIDA = 1.8;
 const N_DANOS = 4;
+/** Número de daño en el punto débil: dura, y suma los golpes que llegan dentro de esta ventana, s. */
+const T_DANO_DEBIL = 0.8;
+const VENTANA_DEBIL = 0.3;
 /** Fracción del cargador por debajo de la cual se avisa de recargar. */
 const CARGADOR_BAJO = 0.25;
 
@@ -39,6 +43,15 @@ export class Hud {
   private readonly recargaTexto: HTMLElement;
   private readonly recargaProg: HTMLElement;
   private readonly recargaBarra: HTMLElement;
+  private readonly flechaEl: HTMLElement;
+  private readonly danoDebil: HTMLElement;
+  /** Oculta todo el HUD (la tienda abierta lo tapa). */
+  ocultar = false;
+  private flechaActual: Flecha | null = null;
+  private colosoAvisado = false;
+  private tAvisoDebil = -1e9;
+  private tDebil = -1e9;
+  private sumaDebil = 0;
 
   private tImpacto = -1e9;
   private bajaImpacto = false;
@@ -57,6 +70,8 @@ export class Hud {
       <div class="danos">${'<i></i>'.repeat(N_DANOS)}</div>
       <div class="mira"><i class="c"></i><i class="t"></i><i class="b"></i><i class="l"></i><i class="r"></i></div>
       <div class="impacto"></div>
+      <div class="dano-debil"></div>
+      <div class="flecha"><i></i></div>
       <div class="recarga"><span></span><div class="prog"><b></b></div></div>
       <div class="aviso"></div>
       <div class="recogida"></div>
@@ -90,12 +105,31 @@ export class Hud {
     this.recargaTexto = $(r, '.recarga span');
     this.recargaProg = $(r, '.recarga .prog');
     this.recargaBarra = $(r, '.recarga .prog b');
+    this.flechaEl = $(r, '.flecha');
+    this.danoDebil = $(r, '.dano-debil');
+  }
+
+  /** Flecha del borde hacia el dron más cercano fuera de cuadro (null: no se muestra). */
+  flecha(f: Flecha | null): void {
+    this.flechaActual = f;
+  }
+
+  /** Se ve la flecha del borde ahora (pruebas). */
+  get flechaVisible(): boolean {
+    return !this.raiz.hidden && this.flechaActual !== null;
+  }
+
+  /** Texto del aviso grande (pruebas). */
+  get textoAviso(): string {
+    return this.aviso.textContent ?? '';
   }
 
   /** Borra avisos y marcadores pendientes (partida nueva). */
   limpiar(): void {
-    this.tImpacto = this.tSangre = this.tAviso = this.tRecogida = -1e9;
+    this.tImpacto = this.tSangre = this.tAviso = this.tRecogida = this.tDebil = this.tAvisoDebil = -1e9;
     this.tDanos.length = 0;
+    this.colosoAvisado = false;
+    this.flechaActual = null;
     this.texto(this.aviso, '');
   }
 
@@ -105,7 +139,7 @@ export class Hud {
    */
   actualizar(juego: Juego, eventos: readonly EventoJuego[], tiempo: number, escalaMira: number, moviendose: boolean): void {
     const p = juego.partida;
-    const visible = !!p && (juego.fase === 'jugando' || juego.fase === 'pausa');
+    const visible = !!p && (juego.fase === 'jugando' || juego.fase === 'pausa') && !this.ocultar;
     this.raiz.hidden = !visible;
     if (!p) return;
     for (const e of eventos) this.evento(e, tiempo);
@@ -126,6 +160,20 @@ export class Hud {
     const kImp = (tiempo - this.tImpacto) / T_IMPACTO;
     this.estilo(this.impacto, 'opacity', kImp >= 0 && kImp < 1 ? String(1 - kImp * kImp) : '0');
     this.impacto.classList.toggle('baja', this.bajaImpacto);
+    // En el núcleo de la espalda: marcador ámbar más grande y el daño en un número pequeño.
+    this.impacto.classList.toggle('debil', !this.bajaImpacto && this.tDebil >= this.tImpacto - 1e-9);
+    const kD = (tiempo - this.tDebil) / T_DANO_DEBIL;
+    if (kD >= 0 && kD < 1) {
+      this.texto(this.danoDebil, `−${Math.round(this.sumaDebil)}`);
+      this.estilo(this.danoDebil, 'opacity', String(Math.min(1, (1 - kD) * 2.5)));
+      this.estilo(this.danoDebil, 'transform', `translateY(${(-12 * kD).toFixed(1)}px)`);
+    } else this.estilo(this.danoDebil, 'opacity', '0');
+
+    const f = this.flechaActual;
+    if (f) {
+      this.estilo(this.flechaEl, 'display', 'block');
+      this.estilo(this.flechaEl, 'transform', `translate(${f.x.toFixed(1)}px, ${f.y.toFixed(1)}px) rotate(${f.angulo.toFixed(3)}rad)`);
+    } else this.estilo(this.flechaEl, 'display', 'none');
 
     // Daño: arcos hacia el origen de cada golpe y un velo rojo en los bordes.
     this.danos.forEach((el, i) => {
@@ -188,6 +236,22 @@ export class Hud {
       case 'impacto':
         if (e.objetivo) { this.tImpacto = tiempo; this.bajaImpacto = false; }
         break;
+      case 'herido':
+        if (e.espalda) {
+          this.sumaDebil = tiempo - this.tDebil < VENTANA_DEBIL ? this.sumaDebil + e.dano : e.dano;
+          this.tDebil = tiempo;
+          this.tImpacto = tiempo;
+          this.bajaImpacto = false;
+        }
+        break;
+      case 'aparece':
+        // La primera vez que entra un coloso se explica cómo se le hace daño.
+        if (e.enemigo === 'coloso' && !this.colosoAvisado) {
+          this.colosoAvisado = true;
+          this.tAvisoDebil = tiempo;
+          this.avisar(tiempo, 'PUNTO DÉBIL: ESPALDA', 'RODEA AL COLOSO Y DISPARA AL NÚCLEO', true);
+        }
+        break;
       case 'muerte':
         this.tImpacto = tiempo;
         this.bajaImpacto = true;
@@ -208,6 +272,8 @@ export class Hud {
         this.avisar(tiempo, 'OLEADA SUPERADA', `SIGUIENTE EN ${Math.round(e.segundos)} s`);
         break;
       case 'jefe':
+        // Si a la vez entra el primer coloso, se deja el aviso del punto débil.
+        if (this.tAvisoDebil === tiempo) break;
         this.avisar(tiempo, 'COLOSO DETECTADO', 'ATACA EL PUNTO DÉBIL DE LA ESPALDA', true);
         break;
       case 'objetivo_exterior':

@@ -11,6 +11,8 @@ export interface CamaraDatos {
   pos: Vec3;
   yaw: number;
   pitch: number;
+  /** Giro sobre el eje de visión, rad (sacudida: no mueve el centro de la pantalla). */
+  alabeo?: number;
 }
 
 export interface InfoRender {
@@ -238,7 +240,7 @@ export class Vista {
   /** `tiempo`: segundos de juego (anima las luces y el polvo; con `?capture` avanza con `lab.step`). */
   render(cam: CamaraDatos, tiempo = 0): void {
     this.camara.position.set(...cam.pos);
-    this.camara.rotation.set(cam.pitch, cam.yaw, 0);
+    this.camara.rotation.set(cam.pitch, cam.yaw, cam.alabeo ?? 0);
     this.camara.updateMatrixWorld();
     this.linternaLuz.seguir(this.camara);
     for (const fn of this.porFotograma) fn(this.camara, tiempo);

@@ -44,3 +44,6 @@
 
 .shot #tienda-boton, .shot #saltar-pausa { display: none !important; }
 .tactil #tienda-boton .tecla { display: none; }
+
+/* Con el panel abierto, el HUD y los controles táctiles de debajo no se transparentan a través de él. */
+.tienda-abierta #tactil { visibility: hidden; }

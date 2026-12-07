@@ -1,5 +1,5 @@
 // Vista provisional del combate: drones como formas simples instanciadas (una malla por tipo),
-// proyectiles y chispas en un único `Points`, trazadoras en un único `LineSegments` y un fogonazo.
+// chispas en un único `Points`, trazadoras en un único `LineSegments` y un fogonazo.
 // Se sustituirá por los modelos definitivos; mientras, cuesta 6 llamadas de dibujo como mucho.
 
 import * as THREE from 'three';
@@ -190,9 +190,6 @@ export class VistaProvisional {
   readonly ocultar = new Set<TipoEnemigo>();
   /** Boca real del arma en el mundo (origen de las trazadoras); false si no se conoce. */
   origenTrazas: ((camara: THREE.PerspectiveCamera, out: THREE.Vector3) => boolean) | null = null;
-  /** Posición dibujada de un proyectil (sale de la boca real del escupidor); false = la de la simulación. */
-  ajusteProyectil: ((id: number, pos: Vec3, out: Vec3) => boolean) | null = null;
-  private readonly posProyectil: Vec3 = [0, 0, 0];
 
   private readonly mallas = new Map<TipoEnemigo, THREE.InstancedMesh>();
   private readonly mallaRecogidas: THREE.InstancedMesh;
@@ -385,10 +382,15 @@ export class VistaProvisional {
           this.particula(e.pos, [0, 0, 0], [3, 1.8, 0.8], 0.7, 0.12, 0);
           this.destellos.delete(e.id);
           break;
-        case 'proyectil_impacto':
-          this.chispas(e.pos, e.normal, 8, [2.2, 0.6, 2.6], 2.5);
-          this.particula(e.pos, [0, 0, 0], [2.4, 0.8, 2.8], 0.5, 0.1, 0);
+        case 'proyectil_impacto': {
+          // Salpicadura de sellante al rojo: gotas que caen y un destello breve (la mancha y el
+          // radio del área los dibuja `vista/proyectiles.ts`).
+          const n: Vec3 = Math.hypot(...e.normal) > 0.5 ? e.normal : [0, 1, 0];
+          this.chispas(e.pos, n, 14, [2.6, 0.9, 0.15], 2.8);
+          this.chispas(e.pos, n, 6, [3, 1.8, 0.5], 1.6);
+          this.particula(e.pos, [0, 0, 0], [3, 1.3, 0.3], 0.45, 0.08, 0);
           break;
+        }
         case 'recogida_aparece':
           this.posRecogidas.set(e.id, [e.pos[0], e.pos[1] + 0.35, e.pos[2]]);
           this.chispas([e.pos[0], e.pos[1] + 0.35, e.pos[2]], [0, 1, 0], 6, e.clase === 'vida' ? [0.4, 2.4, 0.9] : [2.4, 1.4, 0.3], 1.5);
@@ -604,13 +606,7 @@ export class VistaProvisional {
       tam.setX(n, t);
       n++;
     };
-    // Proyectiles de los escupidores: núcleo brillante y halo.
-    for (const p of this.partida?.gestor.proyectiles.lista ?? []) {
-      if (!p.activo) continue;
-      const q = this.ajusteProyectil?.(p.id, p.pos, this.posProyectil) ? this.posProyectil : p.pos;
-      poner(q, 2.6, 0.7, 3, p.radio * 2.6);
-      poner(q, 3, 2.6, 3, p.radio * 0.9);
-    }
+    // Los proyectiles de los escupidores los dibuja `vista/proyectiles.ts` con su radio real.
     for (const p of this.particulas) {
       const k = p.vida / p.vidaMax;
       poner(p.pos, p.color[0] * k, p.color[1] * k, p.color[2] * k, p.tam);

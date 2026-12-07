@@ -12,6 +12,8 @@ export interface Ajustes {
   balanceo: boolean;
   /** Disparo automático al tener un dron en la mira (solo con controles táctiles). */
   disparoAuto: boolean;
+  /** Sacudida de la cámara por golpes, pisadas del coloso, daño y retroceso. */
+  sacudida: boolean;
 }
 
 export interface Almacen {
@@ -19,7 +21,7 @@ export interface Almacen {
   setItem(k: string, v: string): void;
 }
 
-export const ajustesPorDefecto = (): Ajustes => ({ sensibilidad: { raton: 1, tactil: 1 }, balanceo: true, disparoAuto: true });
+export const ajustesPorDefecto = (): Ajustes => ({ sensibilidad: { raton: 1, tactil: 1 }, balanceo: true, disparoAuto: true, sacudida: true });
 
 const limitar = (v: number) => Math.max(RANGO.min, Math.min(RANGO.max, v));
 
@@ -36,6 +38,7 @@ export function cargarAjustes(almacen: Almacen | null): Ajustes {
     }
     if (typeof o.balanceo === 'boolean') a.balanceo = o.balanceo;
     if (typeof o.disparoAuto === 'boolean') a.disparoAuto = o.disparoAuto;
+    if (typeof o.sacudida === 'boolean') a.sacudida = o.sacudida;
   } catch { /* datos corruptos: valores por defecto */ }
   return a;
 }

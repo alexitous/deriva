@@ -231,7 +231,9 @@ describe('puntos de aparición', () => {
   it('usa los del nivel si los trae', () => {
     const n = { ...nivelSala(), apariciones: [{ pos: [1, 0, 2] as Vec3, zona: 'conducto' }] };
     const p = new Partida(n);
-    expect(p.puntos).toEqual([{ pos: [1, 0, 2], zona: 'conducto' }]);
+    expect(p.puntos).toMatchObject([{ pos: [1, 0, 2], zona: 'conducto' }]);
+    // Sin radio libre en los datos se calcula con las colisiones (aquí, la pared más cercana).
+    expect(p.puntos[0].radioLibre).toBeGreaterThan(0);
   });
 
   it('genera puntos de reserva transitables y lejos del inicio', () => {

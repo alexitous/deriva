@@ -34,6 +34,16 @@ describe('sensibilidad', () => {
     expect(cargarAjustes(memoria(JSON.stringify({ balanceo: false }))).disparoAuto).toBe(true);
   });
 
+  it('la sacudida de cámara viene activada por defecto y se guarda apagada', () => {
+    expect(ajustesPorDefecto().sacudida).toBe(true);
+    expect(cargarAjustes(memoria(JSON.stringify({ balanceo: false }))).sacudida).toBe(true);
+    const m = memoria();
+    const a = ajustesPorDefecto();
+    a.sacudida = false;
+    guardarAjustes(m, a);
+    expect(cargarAjustes(m).sacudida).toBe(false);
+  });
+
   it('ignora datos corruptos y limita los valores', () => {
     expect(cargarAjustes(memoria('{no es json'))).toEqual(ajustesPorDefecto());
     expect(cargarAjustes(null)).toEqual(ajustesPorDefecto());

@@ -1,7 +1,13 @@
 import type { CajaColision, DatosNivel, Vec3 } from '../../nivel/tipos';
 import { DIST_MIN_APARICION } from '../datos/oleadas';
+import { ENEMIGOS, type TipoEnemigo } from '../datos/enemigos';
 import type { Rejilla } from '../nav/rejilla';
-import type { PuntoAparicion } from '../oleadas/director';
+import { admiteTipo, type PuntoAparicion } from '../oleadas/director';
+
+export { admiteTipo, HOLGURA_APARICION } from '../oleadas/director';
+
+/** Franja vertical sobre el suelo del punto que cuenta como obstáculo (m): lo que queda por debajo se pisa. */
+export const FRANJA_RADIO_LIBRE = { desde: 0.3, hasta: Math.max(...Object.values(ENEMIGOS).map((e) => e.altura)) };
 
 /** Lo que la partida necesita del nivel. */
 export type NivelPartida = Pick<DatosNivel, 'inicio' | 'limites' | 'apariciones' | 'terminales'> & {
@@ -9,12 +15,36 @@ export type NivelPartida = Pick<DatosNivel, 'inicio' | 'limites' | 'apariciones'
 };
 
 /**
+ * Radio libre de un punto de aparición: distancia en planta desde `pos` hasta la caja de colisión más
+ * cercana que invade la franja del cuerpo de un dron (0 si el punto queda dentro de una caja).
+ */
+export function radioLibre(pos: Vec3, colisiones: readonly CajaColision[]): number {
+  const [x, y, z] = pos;
+  let r = Infinity;
+  for (const c of colisiones) {
+    if (c.max[1] <= y + FRANJA_RADIO_LIBRE.desde || c.min[1] >= y + FRANJA_RADIO_LIBRE.hasta) continue;
+    const dx = Math.max(c.min[0] - x, 0, x - c.max[0]);
+    const dz = Math.max(c.min[2] - z, 0, z - c.max[2]);
+    r = Math.min(r, Math.hypot(dx, dz));
+  }
+  return r;
+}
+
+/** Tipos que admite un punto de aparición. */
+export function tiposAdmitidos(punto: { radioLibre?: number }): TipoEnemigo[] {
+  return (Object.keys(ENEMIGOS) as TipoEnemigo[]).filter((t) => admiteTipo(punto, t));
+}
+
+/**
  * Puntos de aparición del nivel o, si no trae, de reserva: celdas transitables alejadas del
  * inicio, repartidas por muestreo del punto más lejano de los ya elegidos (determinista).
  */
 export function puntosAparicion(nivel: NivelPartida, rejilla: Rejilla, cuantos = 6): PuntoAparicion[] {
   if (nivel.apariciones && nivel.apariciones.length > 0) {
-    return nivel.apariciones.map((a) => ({ pos: [...a.pos] as Vec3, zona: a.zona }));
+    // El radio libre viene en los datos; si falta se calcula aquí con las mismas colisiones.
+    return nivel.apariciones.map((a) => ({
+      pos: [...a.pos] as Vec3, zona: a.zona, radioLibre: a.radioLibre ?? radioLibre(a.pos, nivel.colisiones),
+    }));
   }
   const [ix, , iz] = nivel.inicio.pos;
   const cand: { x: number; z: number; d: number }[] = [];
@@ -47,8 +77,8 @@ export function puntosAparicion(nivel: NivelPartida, rejilla: Rejilla, cuantos =
     });
     elegidos.push(lejos[mejor]);
   }
-  return elegidos.map((c, i) => ({
-    pos: [c.x, rejilla.sueloEn(c.x, c.z), c.z] as Vec3,
-    zona: `reserva_${i}`,
-  }));
+  return elegidos.map((c, i) => {
+    const pos: Vec3 = [c.x, rejilla.sueloEn(c.x, c.z), c.z];
+    return { pos, zona: `reserva_${i}`, radioLibre: radioLibre(pos, nivel.colisiones) };
+  });
 }

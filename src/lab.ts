@@ -15,6 +15,7 @@ import type { TipoEnemigo } from './sim/datos/enemigos';
 import type { DatosOleada } from './sim/datos/oleadas';
 import type { ArticuloId } from './sim/datos/economia';
 import type { CompraPartida } from './sim/partida';
+import type { EstadoProyectiles } from './vista/proyectiles';
 
 export interface EstadoLab {
   pos: [number, number, number];
@@ -116,6 +117,19 @@ export interface Lab {
   proyectar(x: number, y: number, z: number): [number, number] | null;
   /** Sacudida (0-1) que notaría la cámara ahora por las pisadas y golpes de los colosos. */
   sacudida(): number;
+
+  // Pulido de combate (H2.8).
+  /** Proyectiles del escupidor dibujados: glóbulos (y su radio), estelas, manchas y anillo del área. */
+  proyectiles(): EstadoProyectiles;
+  /** Impulso de sacudida de cámara (0-1), como el de un golpe; sin dirección, una al azar. */
+  sacudir(fuerza: number): void;
+  /**
+   * Cámara dibujada (con la sacudida) frente a la de la simulación: ojos, yaw y pitch del jugador.
+   * `magnitud`: desplazamiento + alabeo del muelle ahora; `activa`: el ajuste está encendido.
+   */
+  camara(): { dibujada: { pos: [number, number, number]; yaw: number; pitch: number; alabeo: number }; ojos: [number, number, number]; yaw: number; pitch: number; activa: boolean; magnitud: number; impulsos: number };
+  /** Reparto del director: `n` apariciones de `tipo` con semilla; zona, radio libre y si el punto admite al tipo. */
+  probarApariciones(tipo: TipoEnemigo, n: number, semilla: number): { zona: string; radioLibre: number; admite: boolean }[];
 }
 
 export interface MedidaPasos { deslizamiento: number; errorPies: number; apoyadosMin: number; apoyadosMax: number; msMedia: number; msMax: number; peorPie: string }
@@ -339,6 +353,22 @@ export function instalarLab(d: Deps): void {
     },
     sacudida() {
       return d.combate.colosos.sacudidaEn(d.jugador.ojos);
+    },
+    proyectiles() {
+      return d.combate.proyectiles.estado();
+    },
+    sacudir(fuerza) {
+      d.combate.sacudida.impulso(fuerza);
+    },
+    camara() {
+      const s = d.combate.sacudida;
+      return {
+        dibujada: d.combate.camaraDibujada(), ojos: d.jugador.ojos, yaw: d.jugador.yaw, pitch: d.jugador.pitch,
+        activa: s.activa, magnitud: s.magnitud, impulsos: s.impulsos,
+      };
+    },
+    probarApariciones(tipo, n, semilla) {
+      return d.combate.probarApariciones(tipo, n, semilla);
     },
   };
 }

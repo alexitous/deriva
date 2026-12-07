@@ -5,6 +5,7 @@ import {
   CONO_VISTA, CONO_VISTA_CERCA, DIST_MIN_APARICION, DIST_MIN_CERCA, DIST_VISTA, MAX_VIVOS, OLEADAS, PREPARACION,
   type DatosOleada, type TipoEnemigo,
 } from '../datos/oleadas';
+import { ENEMIGOS } from '../datos/enemigos';
 import type { EventoOleadas } from './eventos';
 import { Marcador } from './marcador';
 
@@ -14,6 +15,16 @@ export interface PuntoAparicion {
   pos: Vec3;
   /** Etiqueta de zona (p. ej. "conducto_norte", "esclusa"). */
   zona: string;
+  /** Radio libre en planta, m: solo aparecen los tipos cuyo cuerpo cabe (sin dato, todos). */
+  radioLibre?: number;
+}
+
+/** Holgura (m) entre el cuerpo de un dron y el obstáculo más cercano para aparecer en un punto. */
+export const HOLGURA_APARICION = 0.05;
+
+/** El punto admite al tipo: cabe su radio más la holgura (sin dato, admite a todos). */
+export function admiteTipo(punto: { radioLibre?: number }, tipo: TipoEnemigo): boolean {
+  return punto.radioLibre === undefined || punto.radioLibre >= ENEMIGOS[tipo].radio + HOLGURA_APARICION - 1e-9;
 }
 
 export interface JugadorDirector {
@@ -65,7 +76,7 @@ export class Director {
   private objetivoPendiente = false;
   private jefeAnunciado = false;
   private usos = new Map<string, number>();
-  private ultimoPunto = -1;
+  private ultimoPunto = '';
 
   constructor(op: OpcionesDirector) {
     this.azar = new Azar(op.semilla);
@@ -173,9 +184,9 @@ export class Director {
     this.acum += dt;
     let aparecio = false;
     while (this.cola.length > 0 && this.acum >= this.proximoIntervalo && vivos < tope) {
-      const punto = this.elegirPunto(ctx);
-      if (!punto) break;
       const tipo = this.cola[0];
+      const punto = this.elegirPunto(ctx, tipo);
+      if (!punto) break;
       if (ctx.aparecer(tipo, punto.pos, punto.zona) === false) break;
       this.cola.shift();
       vivos++;
@@ -213,11 +224,16 @@ export class Director {
    * Punto lejos del jugador y fuera de su vista inmediata. Entre los válidos reparte: el menos
    * usado, sin repetir el anterior. Si ninguno está a `DIST_MIN_APARICION` (nivel pequeño), valen
    * los que estén a `DIST_MIN_CERCA` fuera de su campo visual y el más lejano si está a esa
-   * distancia. Si tampoco hay ninguno, el más lejano.
+   * distancia. Si tampoco hay ninguno, el más lejano. Solo cuentan los puntos donde cabe `tipo`
+   * (si el nivel no tiene ninguno para él, valen todos: mejor un sitio justo que no aparecer).
    */
-  private elegirPunto(ctx: ContextoDirector): PuntoAparicion | null {
-    const { puntos, jugador } = ctx;
+  private elegirPunto(ctx: ContextoDirector, tipo: TipoEnemigo): PuntoAparicion | null {
+    const { jugador } = ctx;
+    const caben = ctx.puntos.filter((pt) => admiteTipo(pt, tipo));
+    const puntos = caben.length > 0 ? caben : ctx.puntos;
     if (puntos.length === 0) return null;
+    // Clave estable del punto (los índices cambian según el tipo filtre unos u otros).
+    const clave = (i: number) => `${puntos[i].zona}:${puntos[i].pos.join(',')}`;
     const p = jugador.pos;
     const validos: number[] = [];
     const cerca: number[] = [];
@@ -250,14 +266,13 @@ export class Director {
     if (validos.length === 0) {
       elegido = lejano;
     } else {
-      const clave = (i: number) => `${i}:${puntos[i].zona}`;
-      let candidatos = validos.length > 1 ? validos.filter((i) => i !== this.ultimoPunto) : validos;
+      let candidatos = validos.length > 1 ? validos.filter((i) => clave(i) !== this.ultimoPunto) : validos;
       const minUsos = Math.min(...candidatos.map((i) => this.usos.get(clave(i)) ?? 0));
       candidatos = candidatos.filter((i) => (this.usos.get(clave(i)) ?? 0) === minUsos);
       elegido = this.azar.elegir(candidatos);
       this.usos.set(clave(elegido), minUsos + 1);
     }
-    this.ultimoPunto = elegido;
+    this.ultimoPunto = clave(elegido);
     return puntos[elegido];
   }
 }

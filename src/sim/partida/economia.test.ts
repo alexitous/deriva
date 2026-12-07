@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import estacion from '../../nivel/estacion.json';
 import type { DatosNivel, Vec3 } from '../../nivel/tipos';
 import { ARTICULOS, MUNICION_COMPRA, RECOGIDAS } from '../datos/economia';
-import { CONO_VISTA_CERCA, DIST_MIN_CERCA } from '../datos/oleadas';
+import { CONO_VISTA_CERCA, DIST_MIN_CERCA, type DatosOleada } from '../datos/oleadas';
 import { ENEMIGOS } from '../datos/enemigos';
 import { Rejilla } from '../nav/rejilla';
 import { Director, Marcador } from '../oleadas';
@@ -17,6 +17,16 @@ function entrada(pos: Vec3, mira: Vec3 = [0, 0, -1], extra: Partial<EntradaParti
   return { pos, ojos: [pos[0], pos[1] + 1.65, pos[2]], mira, moviendose: false, gatillo: false, recargar: false, ...extra };
 }
 const nueva = (extra = {}) => new Partida(nivel, { preparacion: 1e9, armas: ['pistola', 'fusil'], armaInicial: 'fusil', ...extra });
+/** Una oleada vacía que acaba al instante: la partida queda en la pausa larga de después. */
+const OLEADA_VACIA: DatosOleada = { composicion: { reptador: 0, escupidor: 0, coloso: 0 }, intervalo: 1, maxSimultaneo: 1, jefe: false, objetivoExterior: false, pausa: 1e9 };
+/** Partida ya en la pausa tras la oleada 1 (la tienda solo abre entonces). */
+function enPausa(): Partida {
+  const p = new Partida(nivel, { preparacion: 0, armas: ['pistola', 'fusil'], armaInicial: 'fusil', oleadas: [OLEADA_VACIA, OLEADA_VACIA] });
+  p.paso(DT, entrada(nivel.inicio.pos));
+  p.paso(DT, entrada(nivel.inicio.pos));
+  expect(p.fase).toBe('pausa');
+  return p;
+}
 
 describe('arma inicial', () => {
   it('la partida empieza con el fusil en la mano y dispara en el primer paso', () => {
@@ -78,8 +88,16 @@ describe('recogidas', () => {
 });
 
 describe('tienda en la partida', () => {
-  it('vende entre oleadas junto a la terminal: resta créditos y suma reserva', () => {
+  it('no se ofrece antes de la oleada 1, ni siquiera junto a la terminal', () => {
     const p = nueva();
+    p.marcador.creditos = 1000;
+    p.paso(DT, entrada(terminal));
+    expect(p.fase).toBe('preparacion');
+    expect(p.tiendaDisponible).toBe(false);
+    expect(p.comprar('botiquin')).toEqual({ ok: false, motivo: 'cerrada' });
+  });
+  it('vende entre oleadas junto a la terminal: resta créditos y suma reserva', () => {
+    const p = enPausa();
     const fusil = p.arsenal.arma('fusil')!;
     fusil.reserva = 0;
     p.marcador.creditos = 200;
@@ -93,7 +111,7 @@ describe('tienda en la partida', () => {
     expect(fusil.reserva).toBe(MUNICION_COMPRA.fusil);
   });
   it('sin créditos no deja comprar y con la reserva llena tampoco', () => {
-    const p = nueva();
+    const p = enPausa();
     p.paso(DT, entrada(terminal));
     p.arsenal.arma('fusil')!.reserva = 0;
     p.marcador.creditos = ARTICULOS.municion.precio - 1;
@@ -106,7 +124,7 @@ describe('tienda en la partida', () => {
     expect(p.marcador.creditos).toBe(1000);
   });
   it('mejoras, escopeta y torreta se aplican a la partida; el oxígeno no se vende', () => {
-    const p = nueva();
+    const p = enPausa();
     p.paso(DT, entrada(terminal));
     p.marcador.creditos = 5000;
     expect(p.catalogo().map((l) => l.articulo.id)).not.toContain('oxigeno');
