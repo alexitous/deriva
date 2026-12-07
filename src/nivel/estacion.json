@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "notas": "UV0 (TEXCOORD_0) ya viene dividida por tile (metros por repetición): no hay que reescalarla. emisivo multiplica el color de la textura (radiancia lineal). Panoramas de las sondas: equirectangulares, centro de la imagen = +x del juego, codificados como el lightmap con su k. yaw 0 mira hacia -z.",
+  "notas": "UV0 (TEXCOORD_0) ya viene dividida por tile (metros por repetición): no hay que reescalarla. emisivo multiplica el color de la textura (radiancia lineal). Panoramas de las sondas: equirectangulares, centro de la imagen = +x del juego, codificados como el lightmap con su k. yaw 0 mira hacia -z. COLOR_0 (color de vértice, lineal) es un tinte por panel o pieza que multiplica el albedo. suciedad.webp va en la UV1 (sin espacio de color): R = multiplicador del albedo (1 = limpio), G = desgaste (0-1, pintura gastada: subir metal, bajar rugosidad y acercar el color a gris metal), B = R. lightmap.webp no incluye la luminaria averiada: su luz está en lightmap.averiada con su propio k (radiancia = kAveriada · v^2.2); la irradiancia total es la suma, con la averiada multiplicada por su parpadeo. luces[].potencia: radiancia del difusor (la de la luz de área de Cycles, P / (π·ancho·largo)); su color RGB es potencia · color / max(color). tamano: [ancho en x, largo en z] en metros. Sondas .hdr: Radiance RGBE lineal, sin recortar, con las luminarias vistas por la cámara; caja = volumen de la estancia para la corrección de paralaje.",
   "inicio": {
     "pos": [
       0.0,
@@ -300,6 +300,18 @@
     },
     {
       "min": [
+        -1.25,
+        0.0,
+        -8.0
+      ],
+      "max": [
+        -0.89,
+        1.0,
+        -7.16
+      ]
+    },
+    {
+      "min": [
         -1.75,
         -0.6,
         -15.5
@@ -422,6 +434,78 @@
       "min": [
         -3.85,
         0.0,
+        2.36
+      ],
+      "max": [
+        -2.12,
+        2.3,
+        3.0
+      ]
+    },
+    {
+      "min": [
+        -1.5,
+        0.0,
+        -1.1
+      ],
+      "max": [
+        -0.55,
+        1.52,
+        0.7
+      ]
+    },
+    {
+      "min": [
+        -2.22,
+        0.0,
+        -0.89
+      ],
+      "max": [
+        -1.7,
+        1.08,
+        -0.35
+      ]
+    },
+    {
+      "min": [
+        -2.22,
+        0.0,
+        -0.02
+      ],
+      "max": [
+        -1.7,
+        1.08,
+        0.52
+      ]
+    },
+    {
+      "min": [
+        3.66,
+        0.0,
+        -1.95
+      ],
+      "max": [
+        4.0,
+        2.1,
+        -0.45
+      ]
+    },
+    {
+      "min": [
+        1.66,
+        0.0,
+        -3.0
+      ],
+      "max": [
+        1.92,
+        1.0,
+        -2.78
+      ]
+    },
+    {
+      "min": [
+        -3.85,
+        0.0,
         -2.85
       ],
       "max": [
@@ -456,14 +540,38 @@
     },
     {
       "min": [
-        -3.85,
+        2.45,
         0.0,
-        2.36
+        -2.86
       ],
       "max": [
-        -2.12,
-        2.3,
-        3.0
+        3.3,
+        0.7,
+        -2.2
+      ]
+    },
+    {
+      "min": [
+        2.55,
+        0.7,
+        -2.8
+      ],
+      "max": [
+        3.15,
+        1.08,
+        -2.3
+      ]
+    },
+    {
+      "min": [
+        3.36,
+        0.0,
+        -2.84
+      ],
+      "max": [
+        3.84,
+        0.52,
+        -2.36
       ]
     }
   ],
@@ -479,7 +587,12 @@
         0.86,
         1.0
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 58.63,
+      "tamano": [
+        0.3,
+        0.9
+      ]
     },
     {
       "pos": [
@@ -492,7 +605,12 @@
         0.86,
         1.0
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 58.63,
+      "tamano": [
+        0.3,
+        0.9
+      ]
     },
     {
       "pos": [
@@ -505,7 +623,12 @@
         0.189,
         0.22
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 12.9,
+      "tamano": [
+        0.3,
+        0.9
+      ]
     },
     {
       "pos": [
@@ -518,7 +641,12 @@
         0.189,
         0.22
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 11.31,
+      "tamano": [
+        0.28,
+        1.1
+      ]
     },
     {
       "pos": [
@@ -531,7 +659,12 @@
         0.86,
         1.0
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 51.39,
+      "tamano": [
+        0.28,
+        1.1
+      ]
     },
     {
       "pos": [
@@ -544,7 +677,13 @@
         0.86,
         1.0
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 51.39,
+      "tamano": [
+        0.28,
+        1.1
+      ],
+      "averiada": true
     },
     {
       "pos": [
@@ -557,7 +696,12 @@
         0.86,
         1.0
       ],
-      "tipo": "techo"
+      "tipo": "techo",
+      "potencia": 51.39,
+      "tamano": [
+        0.28,
+        1.1
+      ]
     },
     {
       "pos": [
@@ -570,7 +714,12 @@
         0.07,
         0.04
       ],
-      "tipo": "emergencia"
+      "tipo": "emergencia",
+      "potencia": 286.16,
+      "tamano": [
+        0.26,
+        0.11
+      ]
     }
   ],
   "sondas": [
@@ -581,7 +730,20 @@
         0.0
       ],
       "archivo": "sonda0.webp",
-      "k": 1.0
+      "k": 1.54,
+      "hdr": "sonda0.hdr",
+      "caja": {
+        "min": [
+          -4.0,
+          0.0,
+          -3.0
+        ],
+        "max": [
+          4.0,
+          3.0,
+          3.0
+        ]
+      }
     },
     {
       "pos": [
@@ -590,19 +752,81 @@
         -9.0
       ],
       "archivo": "sonda1.webp",
-      "k": 1.0
+      "k": 1.54,
+      "hdr": "sonda1.hdr",
+      "caja": {
+        "min": [
+          -1.25,
+          0.0,
+          -15.0
+        ],
+        "max": [
+          1.25,
+          2.6,
+          -3.0
+        ]
+      }
+    },
+    {
+      "pos": [
+        0.0,
+        1.6,
+        -3.9
+      ],
+      "archivo": "sonda2.webp",
+      "k": 1.54,
+      "hdr": "sonda2.hdr",
+      "caja": {
+        "min": [
+          -1.25,
+          0.0,
+          -15.0
+        ],
+        "max": [
+          1.25,
+          2.6,
+          -3.0
+        ]
+      }
+    },
+    {
+      "pos": [
+        0.0,
+        1.6,
+        -13.6
+      ],
+      "archivo": "sonda3.webp",
+      "k": 1.54,
+      "hdr": "sonda3.hdr",
+      "caja": {
+        "min": [
+          -1.25,
+          0.0,
+          -15.0
+        ],
+        "max": [
+          1.25,
+          2.6,
+          -3.0
+        ]
+      }
     }
   ],
   "lightmap": {
     "archivo": "lightmap.webp",
-    "k": 1.0
+    "k": 1.54,
+    "averiada": "lightmap_averiada.webp",
+    "kAveriada": 0.58
+  },
+  "suciedad": {
+    "archivo": "suciedad.webp"
   },
   "materiales": {
     "suelo_metal": {
       "color": "tex/suelo_metal_col.webp",
       "normal": "tex/suelo_metal_nor.webp",
-      "rugosidad": 0.45,
-      "metal": 0.85,
+      "rugosidad": 0.42,
+      "metal": 0.9,
       "tile": 1.0,
       "emisivo": [
         0.0,
@@ -613,9 +837,9 @@
     "pared_panel": {
       "color": "tex/pared_panel_col.webp",
       "normal": "tex/pared_panel_nor.webp",
-      "rugosidad": 0.6,
+      "rugosidad": 0.42,
       "metal": 0.0,
-      "tile": 1.3,
+      "tile": 1.0,
       "emisivo": [
         0.0,
         0.0,
@@ -625,9 +849,9 @@
     "pared_baja": {
       "color": "tex/pared_baja_col.webp",
       "normal": "tex/pared_baja_nor.webp",
-      "rugosidad": 0.7,
+      "rugosidad": 0.5,
       "metal": 0.0,
-      "tile": 1.2,
+      "tile": 1.0,
       "emisivo": [
         0.0,
         0.0,
@@ -637,8 +861,8 @@
     "estructura": {
       "color": "tex/estructura_col.webp",
       "normal": "tex/estructura_nor.webp",
-      "rugosidad": 0.5,
-      "metal": 0.7,
+      "rugosidad": 0.45,
+      "metal": 0.75,
       "tile": 1.0,
       "emisivo": [
         0.0,
@@ -649,7 +873,7 @@
     "techo": {
       "color": "tex/techo_col.webp",
       "normal": "tex/techo_nor.webp",
-      "rugosidad": 0.65,
+      "rugosidad": 0.55,
       "metal": 0.0,
       "tile": 1.2,
       "emisivo": [
@@ -661,8 +885,8 @@
     "conducto": {
       "color": "tex/conducto_col.webp",
       "normal": "tex/conducto_nor.webp",
-      "rugosidad": 0.45,
-      "metal": 0.8,
+      "rugosidad": 0.4,
+      "metal": 0.85,
       "tile": 0.9,
       "emisivo": [
         0.0,
@@ -673,8 +897,8 @@
     "tuberia": {
       "color": "tex/tuberia_col.webp",
       "normal": "tex/tuberia_nor.webp",
-      "rugosidad": 0.5,
-      "metal": 0.3,
+      "rugosidad": 0.45,
+      "metal": 0.25,
       "tile": 0.8,
       "emisivo": [
         0.0,
@@ -685,8 +909,8 @@
     "puerta": {
       "color": "tex/puerta_col.webp",
       "normal": "tex/puerta_nor.webp",
-      "rugosidad": 0.45,
-      "metal": 0.2,
+      "rugosidad": 0.38,
+      "metal": 0.3,
       "tile": 1.6,
       "emisivo": [
         0.0,
@@ -697,7 +921,7 @@
     "plastico": {
       "color": "tex/plastico_col.webp",
       "normal": "tex/plastico_nor.webp",
-      "rugosidad": 0.55,
+      "rugosidad": 0.45,
       "metal": 0.0,
       "tile": 1.0,
       "emisivo": [
@@ -709,7 +933,7 @@
     "fondo": {
       "color": "tex/fondo_col.webp",
       "normal": "tex/fondo_nor.webp",
-      "rugosidad": 0.8,
+      "rugosidad": 0.85,
       "metal": 0.0,
       "tile": 1.0,
       "emisivo": [
@@ -757,13 +981,73 @@
     "pantalla": {
       "color": "tex/pantalla_col.webp",
       "normal": "tex/pantalla_nor.webp",
-      "rugosidad": 0.3,
+      "rugosidad": 0.2,
       "metal": 0.0,
       "tile": 1.0,
       "emisivo": [
-        2.2,
-        2.2,
-        2.2
+        3.2,
+        3.2,
+        3.2
+      ]
+    },
+    "aviso": {
+      "color": "tex/aviso_col.webp",
+      "normal": "tex/aviso_nor.webp",
+      "rugosidad": 0.5,
+      "metal": 0.0,
+      "tile": 0.5,
+      "emisivo": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "rotulos": {
+      "color": "tex/rotulos_col.webp",
+      "normal": "tex/rotulos_nor.webp",
+      "rugosidad": 0.45,
+      "metal": 0.0,
+      "tile": 1.0,
+      "emisivo": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "metal_desnudo": {
+      "color": "tex/metal_desnudo_col.webp",
+      "normal": "tex/metal_desnudo_nor.webp",
+      "rugosidad": 0.28,
+      "metal": 1.0,
+      "tile": 0.6,
+      "emisivo": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "goma": {
+      "color": "tex/goma_col.webp",
+      "normal": "tex/goma_nor.webp",
+      "rugosidad": 0.8,
+      "metal": 0.0,
+      "tile": 0.5,
+      "emisivo": [
+        0.0,
+        0.0,
+        0.0
+      ]
+    },
+    "tira_luz": {
+      "color": "tex/tira_luz_col.webp",
+      "normal": "tex/tira_luz_nor.webp",
+      "rugosidad": 0.5,
+      "metal": 0.0,
+      "tile": 1.0,
+      "emisivo": [
+        3.4,
+        3.9,
+        4.4
       ]
     }
   }

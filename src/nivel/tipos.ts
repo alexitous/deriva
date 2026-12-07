@@ -12,11 +12,23 @@ export interface LuzNivel {
   /** RGB de 0 a 1. */
   color: Vec3;
   tipo: 'techo' | 'emergencia';
+  /** Radiancia del difusor (la de la luz de área del bake). RGB = potencia · color / max(color). */
+  potencia?: number;
+  /** [ancho en x, largo en z] del difusor, en metros. */
+  tamano?: [number, number];
+  /** La luminaria que parpadea: su luz va aparte, en `lightmap.averiada`. */
+  averiada?: boolean;
 }
 
 export interface SondaNivel {
   pos: Vec3;
   archivo: string;
+  /** k de la codificación del .webp (si falta, el del lightmap). */
+  k?: number;
+  /** Panorama Radiance RGBE lineal (1024 × 512), con las luminarias visibles. */
+  hdr?: string;
+  /** Volumen de la estancia para la corrección de paralaje. */
+  caja?: { min: Vec3; max: Vec3 };
 }
 
 export interface MaterialNivel {
@@ -37,7 +49,17 @@ export interface DatosNivel {
   luces: LuzNivel[];
   /** Opcionales mientras el nivel sea provisional. */
   sondas?: SondaNivel[];
-  lightmap?: { archivo: string; k: number };
+  lightmap?: {
+    archivo: string;
+    k: number;
+    /** Solo la contribución de la luminaria averiada; el total es la suma de los dos lightmaps. */
+    averiada?: string;
+    kAveriada?: number;
+  };
+  /** En la UV1: R = multiplicador del albedo, G = desgaste (pintura gastada, metal que asoma). */
+  suciedad?: { archivo: string };
+  /** Notas del generador para el visor. */
+  notas?: string;
   materiales?: Record<string, MaterialNivel>;
   /** Puntos donde pueden aparecer enemigos. Si faltan, la partida genera unos de reserva. */
   apariciones?: { pos: Vec3; zona: string }[];
