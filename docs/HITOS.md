@@ -157,7 +157,7 @@ Se actualiza al cerrar cada tarea.
 - H1.9 — hecha y fusionada: arma y drones ajustados a la exposición nueva, LOD del reptador (178.000 triángulos con 15), máximo 3 luces (publicada). Pendiente: el fusil queda demasiado negro, la linterna aclara demasiado al dron
 - H2.3a — hecha y fusionada: modelo del escupidor KS-12 (13.299 triángulos, 18 partes); sin cargar en el juego todavía
 - H2.3b — hecha y fusionada: modelo del coloso KM-C2 (23.784 triángulos, 16 partes); sin cargar en el juego todavía
-- H2.3c (escupidor y coloso cargados y animados en el juego, Opus) — en curso
+- H2.3c — hecha y fusionada: escupidor y coloso con modelo y animación en el juego (publicada). Pendiente: proyectil del escupidor provisional y grande, giro de cadera del coloso, muerte del coloso sin físicas, sacudida de cámara sin conectar
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
