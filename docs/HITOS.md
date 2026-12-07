@@ -158,7 +158,7 @@ Se actualiza al cerrar cada tarea.
 - H2.3a — hecha y fusionada: modelo del escupidor KS-12 (13.299 triángulos, 18 partes); sin cargar en el juego todavía
 - H2.3b — hecha y fusionada: modelo del coloso KM-C2 (23.784 triángulos, 16 partes); sin cargar en el juego todavía
 - H2.3c — hecha y fusionada: escupidor y coloso con modelo y animación en el juego (publicada). Pendiente: proyectil del escupidor provisional y grande, giro de cadera del coloso, muerte del coloso sin físicas, sacudida de cámara sin conectar
-- H2.8 (pulido de combate: proyectil, sacudida de cámara, apariciones del coloso, señales, Sonnet) — en curso
+- H2.8 — hecha y fusionada: proyectil real, sacudida de cámara, apariciones del coloso, tienda y señales (publicada). Pendiente: el glóbulo parece un globo melocotón; `radioLibre` de las apariciones no lo escribe el generador del nivel
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
