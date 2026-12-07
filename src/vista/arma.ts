@@ -1,14 +1,19 @@
 // Arma en primera persona: el fusil «Cerbero» dibujado en su propia pasada encima de la escena,
-// con su campo de visión fijo, encuadrado como el render de referencia de Blender, iluminado con
-// la sonda más cercana teñida por la luz de la zona, y animado por código (balanceo, retraso al
-// girar, saltos, carrera, pared, retroceso, fogonazo, recarga, cambio de arma y contador).
+// con su campo de visión fijo, encuadrado como el render de referencia de Blender, iluminado por la
+// luz del sitio en el que está el jugador, y animado por código (balanceo, retraso al girar, saltos,
+// carrera, pared, retroceso, fogonazo, recarga, cambio de arma y contador).
 //
-// Exposición: la pasada del arma reproduce su render de referencia (`tools/armas/fusil.py`, con
-// exposición 0 → ×1, el entorno de la sonda y un relleno de área frío). La vista aplica a todo la
-// exposición del nivel (×2, la de los renders del nivel): sin compensarla el arma recibía esa
-// exposición encima de la luz con la que se ajustó y se veía gris lavado. `uExposicion` deja la
-// pasada del arma en la exposición de su referencia, y el relleno de la referencia se añade como
-// luz analítica (solo ve el arma; no es una luz de three).
+// Luz (H1.10): la misma que la del nivel y con la misma exposición y tone mapping (la pasada del
+// arma se dibuja en el mismo búfer lineal que la escena, antes de la pasada final).
+// - Difusa: el cubo ambiente del sitio (`arma/ambiente.ts`, `arma/luz.ts`): rebotes del lightmap ×
+//   albedo de las superficies alrededor + luminarias como emisores de área con su sombra + la
+//   averiada con su parpadeo + el foco giratorio de la baliza + el rebote de la linterna en lo que
+//   alumbra. La parte fija se suaviza en el tiempo; el parpadeo y la baliza van al instante, como en
+//   el nivel.
+// - Especular: las sondas del nivel (HDR en alta) con su paralaje y su normalización con la luz
+//   local, fundiendo las dos de más peso como el nivel (`arma/material.ts`).
+// - Lectura en la oscuridad total: `RADIANCIA_MINIMA`, un entorno que nunca es negro del todo.
+// La linterna va montada en el arma: no la ilumina directamente, solo con su rebote.
 // La pistola y la escopeta aún no tienen modelo: con ellas se muestra el mismo fusil.
 
 import * as THREE from 'three';
@@ -19,16 +24,19 @@ import { ARMAS } from '../sim/datos/armas';
 import { Azar } from '../sim/azar';
 import { PASOS_POR_METRO, VEL_ANDAR } from '../jugador/movimiento';
 import type { Vista } from './vista';
-import { baliza } from './parpadeo';
+import { baliza, factorAveriada } from './parpadeo';
 import { poseCambio, poseRecarga, TIEMPOS_RECARGA, type PoseArma } from './arma/animacion';
 import { Contador } from './arma/contador';
 import { cargarFusil, type DatosFusil } from './arma/datos';
 import { poseBase, proyeccion } from './arma/encuadre';
 import { Fogonazo } from './arma/fogonazo';
-import { LuzLocal, tinte, type MuestraLuz } from './arma/luz';
+import { albedoTextura, LuzLocal } from './arma/luz';
+import { impactoVacio, RejillaRayos, type Impacto } from './arma/rayos';
+import {
+  acercarCubo, cuboVacio, foco, luminancia, luminanciasCubo, mediaCubo, sumarDireccional, type Cubo, type RGB,
+} from './arma/ambiente';
 import { crearUniformes, materialCristal, materialFusil, type UniformesArma } from './arma/material';
 import { contarLuces, luzCompartida, type LuzCompartida } from './arma/luzCompartida';
-import { sondasRecortadas } from './arma/sondasRecortadas';
 import { envolver, limitar, Muelle, suavizar } from './arma/muelle';
 
 /** Lo que el arma necesita saber del jugador (lo cumple `jugador/jugador.ts`). */
@@ -62,10 +70,17 @@ export interface EstadoArmaVista {
   luzFogonazoActiva: boolean;
   /** Luces puntuales de la escena y del arma: presentes y activas ahora (presupuesto: 3). */
   luces: { presentes: number; activas: number; nombres: string[] };
-  /** Multiplicador de exposición de la pasada del arma (exposición de la referencia / de la vista). */
+  /** Multiplicador de exposición propio de la pasada del arma: 1 (la misma que la escena). */
   exposicion: number;
-  /** Si los reflejos vienen del entorno de la referencia (sonda recortada) y no del HDR del nivel. */
-  entornoReferencia: boolean;
+  /** Si los reflejos vienen de las sondas del nivel (las mismas que ve la escena). */
+  entornoNivel: boolean;
+  /** Cubo ambiente: luminancia de la irradiancia hacia +x, −x, +y, −y, +z, −z. */
+  irradiancia: number[];
+  /** Cubo estimado / cubo de la sonda en el punto de captura de cada sonda (luminancia media). */
+  calibracion: number[];
+  /** Rayos de muestreo lanzados y su coste total (ms). */
+  rayos: number;
+  msLuz: number;
   /** Distancia del cargador a su sitio, m, y si se ve. */
   cargador: number;
   cargadorVisible: boolean;
@@ -78,10 +93,12 @@ export interface EstadoArmaVista {
   contador: string;
   contadorRojo: boolean;
   contadorRepintados: number;
-  /** Tinte de la luz de la zona (RGB) y su luminancia. */
+  /** Irradiancia media alrededor del arma (RGB) y su luminancia. */
   tinte: [number, number, number];
   luz: number;
+  /** Sonda principal de los reflejos y peso de la segunda. */
   sonda: number;
+  pesoSonda: number;
   reflejos: boolean;
   /** Retroceso del arma por estar pegada a una pared (0-1), distancia a ella (m) y largo del arma desde los ojos. */
   pared: number;
@@ -97,22 +114,47 @@ export interface EstadoArmaVista {
 /** Alejamiento extra respecto a la cámara de referencia (m): en el móvil el arma no debe tapar tanto. */
 const ALEJAR = 0.04;
 const BAJAR = 0.012;
-/** Intensidad emisiva base: la del JSON quema con el bloom de la escena. */
-const EMISIVO_BASE = 1.0;
+/**
+ * Intensidad emisiva respecto a la del JSON (3): el azul más vivo del atlas (0,04, 0,33, 1,0) queda en
+ * radiancia 1,2, que con la exposición 2 y AgX se ve azul saturado y apenas pasa del umbral del bloom
+ * (0,9). Con la del JSON era 3,0 y se quemaba a blanco.
+ */
+const EMISIVO_BASE = 0.4;
 /** Luz del fogonazo en la escena (candelas, alcance) y sobre el propio arma. */
 const LUZ_ESCENA = 35;
 const ALCANCE_ESCENA = 8;
 const LUZ_ARMA = 6;
-/** Exposición del render de referencia del arma (`DERIVA_EXPOSICION` = 0 en `fusil.py` → 2⁰). */
-// En el juego se usa ×1,5: con ×1 el fusil quedaba en silueta negra junto al nivel (ajuste a ojo).
-const EXPOSICION_REF = 1.5;
 /**
- * Relleno del render de referencia: área de 10 W a (−0,5, −0,3, 0,6) en coordenadas de construcción
- * de Blender, apuntando al arma. Menos el punto `mano` y en ejes del juego (x, z, −y), como `OJO_REF`.
- * Intensidad hacia el arma de un emisor de área lambertiano: P / π (W/sr), con su color.
+ * Radiancia mínima del entorno del arma (lineal, unidades del lightmap). Es el único realce que no
+ * sale de la escena: en el rincón más negro el fusil recibe como si le rodearan superficies de
+ * radiancia 0,05 (≈ un panel gris a un 2 % de la luz de la sala, frío como las pantallas). En el
+ * metal, el Fresnel la convierte en un filo en los bordes y la silueta se lee; en el difuso negro
+ * (albedo ≈ 0,04) no se nota. A plena luz es un 2 % de lo que recibe.
  */
-const RELLENO_POS = new THREE.Vector3(-0.5, 0.61275, 0.2745);
-const RELLENO = new THREE.Color(0.8, 0.88, 1.0).multiplyScalar(10 / Math.PI);
+const RADIANCIA_MINIMA = new THREE.Color(0.042, 0.05, 0.06);
+/**
+ * Fracción de la suciedad de huecos del atlas que se deja en el metal. El horneado ensucia todo lo que
+ * tiene oclusión (el 60 % del metal, con AO medio 0,58) y lo deja a rugosidad 0,75 y metal 0,35: con
+ * la luz real de las luminarias ese metal sucio es un velo gris satinado. Con un tercio vuelve a la
+ * rugosidad de diseño del pavonado (0,42; 0,26 en los cantos gastados) salvo en los huecos.
+ */
+const SUCIEDAD_METAL = 0.35;
+/** Brillo de los quads del fogonazo (el que tenían con la exposición propia antigua, ×0,75). */
+const BRILLO_FOGONAZO = 0.75;
+/** Tiempo de respuesta de la luz fija del sitio al moverse, s. */
+const RESPUESTA_LUZ = 0.15;
+/** Punto de muestreo de la luz, en ejes de la cámara (sobre el cajón de mecanismos). */
+const PUNTO_LUZ = new THREE.Vector3(0.1, -0.25, -0.3);
+/**
+ * Linterna (copia de `luces.ts`): intensidad en candelas, desfase desde los ojos y ángulo sólido
+ * efectivo del haz (∫ galleta × penumbra dΩ ≈ 0,2 sr para un cono de 0,5 rad con penumbra completa).
+ * Su rebote: E = albedo · I · Ω / (π d²), desde la dirección en que mira el jugador.
+ */
+const LINTERNA_CD = 110;
+const LINTERNA_OMEGA = 0.2;
+const COLOR_LINTERNA: RGB = [1, 0xf0 / 255, 0xdc / 255].map((c) => c ** 2.2) as RGB;
+/** Baliza (copia de `luces.ts`): foco de 5 cd, alcance 5,5 m, 0,7 rad y penumbra 0,8, girando. */
+const BALIZA = { intensidad: 5, alcance: 5.5, angulo: 0.7, penumbra: 0.8, adelanto: 0.12 };
 const DURACION_LUZ = 0.06;
 const COLOR_FOGONAZO = new THREE.Color(0.2, 0.45, 1.0);
 /** Por debajo de este escalón la calidad es baja: sin luz de fogonazo ni reflejos por sonda. */
@@ -148,15 +190,19 @@ export class VistaArma {
   /** Luz puntual de la escena que el fogonazo comparte con el ojo del dron más cercano. */
   private readonly compartida: LuzCompartida;
   private luzFogonazo = 0;
-  /** Relleno en el espacio de la cámara del arma (fijo respecto a la pose de reposo). */
-  private readonly rellenoCam = new THREE.Vector3();
-  private readonly hemi = new THREE.HemisphereLight(0xffffff, 0x000000, 1);
   private luz: LuzLocal | null = null;
-  private refSondas: MuestraLuz[] = [];
-  private readonly tinteObjetivo = new THREE.Color(1, 1, 1);
+  /** Cubo ambiente: parte fija suavizada, su objetivo y el total que va al sombreador. */
+  private readonly cuboFijo = cuboVacio();
+  private readonly cuboObjetivo = cuboVacio();
+  private readonly cubo = cuboVacio();
+  private cuboListo = false;
+  private calibracion: number[] = [];
   private sonda = -1;
+  private pesoSonda = 0;
+  /** Último impacto de la visual contra el nivel (pared delante y rebote de la linterna). */
+  private impacto: Impacto | null = null;
+  private readonly impactoVisual = impactoVacio();
   private bajo: boolean | null = null;
-  private readonly rayoPared = new THREE.Raycaster();
 
   // Estado de la animación.
   private readonly azar = new Azar(0xa2a5);
@@ -204,9 +250,8 @@ export class VistaArma {
     this.escena.name = 'arma';
     this.soporte.add(this.anim);
     this.anim.add(this.modelo);
-    this.escena.add(this.soporte, this.hemi);
+    this.escena.add(this.soporte);
     this.camara.matrixAutoUpdate = true;
-    this.rayoPared.far = 2;
     // (se crea aquí, antes de registrar el `actualizar` del arma: su gancho de inicio va primero)
     this.compartida = luzCompartida(vista);
   }
@@ -270,8 +315,9 @@ export class VistaArma {
     if (this.bocaNodo) this.bocaNodo.add(this.fogonazo.malla);
     else this.modelo.add(this.fogonazo.malla);
 
+    this.fogonazo.exposicion(BRILLO_FOGONAZO);
+    u.uSuciedadMetal.value = SUCIEDAD_METAL;
     const base = poseBase(ALEJAR, BAJAR);
-    this.rellenoCam.copy(RELLENO_POS).applyMatrix4(base);
     const esc = new THREE.Vector3();
     base.decompose(this.mano, this.modelo.quaternion, esc);
     this.alcanceBoca = -new THREE.Vector3(...datos.puntos.boca).applyMatrix4(base).z;
@@ -280,46 +326,68 @@ export class VistaArma {
     this.datos = datos;
   }
 
-  private mallasNivel: THREE.Object3D[] = [];
+  /** Triángulos del nivel para los rayos (pared delante, luz del sitio, linterna). */
+  private rejilla: RejillaRayos | null = null;
   /** Nivel para el que se preparó la luz (el arma puede cargar antes que el nivel). */
   private nivelPreparado: unknown = null;
-  /** Entorno de la referencia por sonda (ver `sondasRecortadas`); vacío hasta que se genera. */
-  private recortadas: (THREE.Texture | null)[] = [];
 
-  /** Mapa de reflejos de la sonda `i`: el recortado de la referencia, o el del nivel mientras tanto. */
+  /** Mapa de reflejos de la sonda `i` del nivel (el mismo que usa la escena). */
   private mapaSonda(i: number): THREE.Texture | null {
-    return this.recortadas[i] ?? this.vista.nivelCargado?.sondas[i]?.mapa ?? null;
+    return this.vista.nivelCargado?.sondas[i]?.mapa ?? null;
   }
 
   private prepararLuz(): void {
     const n = this.vista.nivelCargado;
     if (!n || n === this.nivelPreparado) return;
     this.nivelPreparado = n;
-    sondasRecortadas(this.nivel, import.meta.env.BASE_URL + 'nivel/', this.vista.gl).then((t) => {
-      this.recortadas = t;
-      this.aplicarCalidad(true);
-    }, (e) => console.error('Arma: sin sondas recortadas', e));
     n.grupo.updateMatrixWorld(true);
-    // Copias solo para los rayos: misma geometría y posición, material de doble cara (el GLB trae
-    // nodos con escala negativa y el rayo de three no invierte el sentido de las caras en ese caso).
-    const doble = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
-    this.mallasNivel = n.mallas.filter((m) => {
+    // Sin las luminarias (su luz va aparte, analítica) ni las pantallas.
+    const mallas = n.mallas.filter((m) => {
       const nombre = (m.material as THREE.Material).name;
       return !nombre.startsWith('luz_') && nombre !== 'pantalla';
-    }).map((m) => {
-      const c = new THREE.Mesh(m.geometry, doble);
-      c.matrixAutoUpdate = false;
-      c.matrix.copy(m.matrixWorld);
-      c.matrixWorld.copy(m.matrixWorld);
-      return c;
+    });
+    // (los atributos pueden venir cuantizados o normalizados: se leen con getComponent, que los decodifica)
+    const plano = (at: THREE.BufferAttribute | THREE.InterleavedBufferAttribute | undefined, n: number): Float32Array | null => {
+      if (!at) return null;
+      const out = new Float32Array(at.count * n);
+      for (let i = 0; i < at.count; i++) for (let c = 0; c < n; c++) out[i * n + c] = at.getComponent(i, c);
+      return out;
+    };
+    this.rejilla = new RejillaRayos(mallas.map((m) => {
+      const g = m.geometry;
+      return {
+        posiciones: plano(g.getAttribute('position'), 3)!,
+        indices: g.index?.array ?? null,
+        matriz: m.matrixWorld.elements,
+        uv1: plano(g.getAttribute('uv1'), 2),
+        color: plano(g.getAttribute('color'), 3),
+        tamColor: 3,
+      };
+    }));
+    // albedo medio de cada material (media de su textura de color × su color), para la luz que rebota
+    const porMaterial = new Map<THREE.Material, RGB | null>();
+    const albedos = mallas.map((m) => {
+      const mat = m.material as THREE.MeshStandardMaterial;
+      if (!porMaterial.has(mat)) {
+        const img = mat.map?.image as (CanvasImageSource & { width: number; height: number }) | undefined;
+        const a = img && img.width ? albedoTextura(img) : null;
+        porMaterial.set(mat, a && [a[0] * mat.color.r, a[1] * mat.color.g, a[2] * mat.color.b]);
+      }
+      return porMaterial.get(mat) ?? null;
     });
     const lm = [...n.materiales.values()].find((m) => m.lightMap?.image)?.lightMap?.image as
       (CanvasImageSource & { width: number; height: number }) | undefined;
     if (!lm) return;
     try {
-      this.luz = new LuzLocal(this.mallasNivel, lm, this.nivel.lightmap?.k ?? 1);
-      // misma altura relativa que el punto de muestreo del arma (unos 25 cm bajo los ojos)
-      this.refSondas = n.sondas.map((s) => this.luz!.muestra(new THREE.Vector3(s.pos[0], s.pos[1] - 0.2, s.pos[2])));
+      this.luz = new LuzLocal(this.rejilla, albedos, lm, this.nivel.lightmap?.k ?? 1, this.nivel.luces);
+      // Comprobación: cubo estimado frente al medido en el panorama de cada sonda (en su punto de captura).
+      this.calibracion = n.sondas.map((s) => {
+        const m = this.luz!.muestra(new THREE.Vector3(...s.pos));
+        const l = [m.indirecta, m.directa, m.averiada].map(luminanciasCubo);
+        const a = [0, 1, 2, 3, 4, 5].reduce((x, i) => x + l[0][i] + l[1][i] + l[2][i], 0);
+        const b = s.cubo.reduce((x, y) => x + y, 0);
+        return b > 0 ? a / b : 0;
+      });
     } catch (e) {
       console.warn('Arma: sin muestreo del lightmap', e);
       this.luz = null;
@@ -336,9 +404,6 @@ export class VistaArma {
       m.envMap = mapa;
       m.needsUpdate = true;
     }
-    // Sin reflejos el metal se vería negro: en bajo se aclara con menos metal.
-    if (this.materiales[0]) this.materiales[0].metalness = bajo ? 0.45 : 1;
-    this.hemi.visible = bajo || !mapa;
     this.compartida.habilitar(!bajo);
     if (cambia) this.vista.precompilar();
   }
@@ -414,6 +479,9 @@ export class VistaArma {
 
   /** Por fotograma, con la cámara principal ya colocada. `tiempo` en segundos de juego. */
   actualizar(cam: THREE.PerspectiveCamera, tiempo: number): void {
+    // la luz se suaviza con el tiempo real (tras un salto del reloj ya ha llegado); la animación, con
+    // pasos de 0,1 s como mucho
+    this.dtLuz = this.tAnterior === null ? Infinity : Math.max(0, tiempo - this.tAnterior);
     const dt = this.tAnterior === null ? 0 : limitar(tiempo - this.tAnterior, 0, 0.1);
     this.tAnterior = tiempo;
     this.tiempo = tiempo;
@@ -446,7 +514,7 @@ export class VistaArma {
     this.escena.updateMatrixWorld(true);
     this.camara.updateMatrixWorld(true);
     this.luces(cam);
-    this.iluminar(dt, cam);
+    this.iluminar(cam);
     this.fogonazo?.cuadro();
     this.pulso *= Math.exp(-16 * dt);
     const u = this.uniformes;
@@ -531,13 +599,16 @@ export class VistaArma {
 
     // Pared delante: el arma se recoge en vez de meterse en ella.
     let objetivo = 0;
-    if (this.mallasNivel.length) {
+    this.impacto = null;
+    if (this.rejilla) {
       cam.getWorldDirection(this.v);
-      this.rayoPared.set(cam.position, this.v);
-      this.rayoPared.far = this.alcanceBoca + 0.25;
-      const hit = this.rayoPared.intersectObjects(this.mallasNivel, false)[0];
-      this.distPared = hit ? hit.distance : Infinity;
-      if (hit) objetivo = limitar((this.alcanceBoca + 0.15 - hit.distance) / 0.5, 0, 1);
+      // con la linterna encendida el rayo llega hasta donde alumbra (su rebote ilumina el arma)
+      const far = this.vista.linterna() ? 22 : this.alcanceBoca + 0.25;
+      const p = cam.position;
+      const hit = this.rejilla.rayo(p.x, p.y, p.z, this.v.x, this.v.y, this.v.z, far, this.impactoVisual);
+      this.impacto = hit;
+      this.distPared = hit && hit.t <= this.alcanceBoca + 0.25 ? hit.t : Infinity;
+      if (hit) objetivo = limitar((this.alcanceBoca + 0.15 - hit.t) / 0.5, 0, 1);
     }
     this.pared = suavizar(this.pared, objetivo, dt, 10);
   }
@@ -617,60 +688,109 @@ export class VistaArma {
     u.uFogonazo.value.copy(COLOR_FOGONAZO).multiplyScalar(activa ? LUZ_ARMA * k : 0);
     this.v.add(cam.position);
     this.luzFogonazo = this.compartida.pedir('fogonazo', this.v, COLOR_FOGONAZO, activa ? LUZ_ESCENA * k : 0, ALCANCE_ESCENA) ? LUZ_ESCENA * k : 0;
-    // Exposición propia de la pasada (también el fogonazo, que no pasa por el material del arma).
-    const e = EXPOSICION_REF / Math.max(1e-3, this.vista.exposicion);
-    u.uExposicion.value = e;
-    this.fogonazo?.exposicion(e);
   }
 
-  private iluminar(dt: number, cam: THREE.PerspectiveCamera): void {
+  private iluminar(cam: THREE.PerspectiveCamera): void {
     const u = this.uniformes!;
-    const sondas = this.vista.nivelCargado?.sondas ?? [];
-    const p = this.v.set(0.1, -0.25, -0.3).applyQuaternion(cam.quaternion).add(cam.position);
-    // Sonda más cercana (la que contiene el punto, o la de captura más próxima).
-    let mejor = -1, dMejor = Infinity;
-    sondas.forEach((s, i) => {
-      const dentro = p.x >= s.caja.min[0] && p.x <= s.caja.max[0] && p.z >= s.caja.min[2] && p.z <= s.caja.max[2];
-      const d = (dentro ? 0 : 100) + Math.hypot(p.x - s.pos[0], p.z - s.pos[2]);
-      if (d < dMejor) { dMejor = d; mejor = i; }
-    });
-    if (mejor !== this.sonda) {
-      this.sonda = mejor;
-      if (!this.bajo && mejor >= 0) for (const m of this.materiales) m.envMap = this.mapaSonda(mejor);
-    }
-    const f = dt > 0 ? 1 - Math.exp(-6 * dt) : 1;
-    if (this.luz && mejor >= 0 && this.refSondas[mejor]) {
-      const m = this.luz.muestra(p);
-      tinte(m.media, this.refSondas[mejor].media, this.tinteObjetivo);
-      // La baliza gira y pulsa: su luz roja no está en el lightmap (es dinámica).
-      const emerg = this.nivel.luces.find((l) => l.tipo === 'emergencia');
-      if (emerg) {
-        const d2 = (p.x - emerg.pos[0]) ** 2 + (p.y - emerg.pos[1]) ** 2 + (p.z - emerg.pos[2]) ** 2;
-        const k = d2 < 90 ? (0.35 * baliza(this.tiempo).pulso) / (1 + d2 * 0.12) * (1 - d2 / 90) : 0;
-        this.tinteObjetivo.r += k * emerg.color[0];
-        this.tinteObjetivo.g += k * emerg.color[1];
-        this.tinteObjetivo.b += k * emerg.color[2];
-      }
-      this.hemi.color.lerp(new THREE.Color(m.arriba.r * Math.PI, m.arriba.g * Math.PI, m.arriba.b * Math.PI), f);
-      this.hemi.groundColor.lerp(new THREE.Color(m.abajo.r * Math.PI, m.abajo.g * Math.PI, m.abajo.b * Math.PI), f);
-    } else {
-      this.tinteObjetivo.setRGB(1, 1, 1);
-      this.hemi.color.setRGB(0.6, 0.65, 0.7);
-      this.hemi.groundColor.setRGB(0.15, 0.15, 0.16);
-    }
-    if (this.bajo) u.uTinte.value.setRGB(1, 1, 1);
-    else u.uTinte.value.lerp(this.tinteObjetivo, f);
-    // El relleno de la referencia sigue la luz de la zona (en la penumbra no hay de dónde salga).
-    u.uRellenoPos.value.copy(this.rellenoCam);
-    u.uRelleno.value.copy(RELLENO).multiply(this.bajo ? this.hemiTinte() : u.uTinte.value);
-  }
+    const n = this.vista.nivelCargado;
+    const sondas = n?.sondas ?? [];
+    u.uOjo.value.copy(cam.position);
+    const p = this.v.copy(PUNTO_LUZ).applyQuaternion(cam.quaternion).add(cam.position);
 
-  /** Tinte equivalente en calidad baja (sin muestreo por sonda): el brillo de la luz hemisférica. */
-  private hemiTinte(): THREE.Color {
-    const l = (0.2126 * this.hemi.color.r + 0.7152 * this.hemi.color.g + 0.0722 * this.hemi.color.b) / Math.PI;
-    return this.tmpColor.setRGB(1, 1, 1).multiplyScalar(limitar(l / 0.25, 0.1, 1.5));
+    // Reflejos: las dos sondas de más peso, con el mismo reparto que el nivel (distancia al punto de
+    // captura, muy penalizada fuera de su estancia, fundidas en `uAnchoMezcla` metros).
+    const ancho = n?.uniformes.uAnchoMezcla.value ?? 2;
+    const pesos = sondas.map((s) => {
+      const c = s.paralaje;
+      const q = [0, 1, 2].map((k) => Math.max(c.min[k] - p.getComponent(k), 0, p.getComponent(k) - c.max[k]));
+      return p.distanceTo(this.tmpV.set(...s.pos)) + 8 * Math.hypot(q[0], q[1], q[2]);
+    });
+    const orden = pesos.map((_, i) => i).sort((a, b) => pesos[a] - pesos[b]);
+    const a = orden[0] ?? -1, b = orden[1] ?? -1;
+    if (a !== this.sonda) {
+      this.sonda = a;
+      if (!this.bajo && a >= 0) for (const m of this.materiales) m.envMap = this.mapaSonda(a);
+    }
+    let wb = 0;
+    if (a >= 0) {
+      const wA = 1, wB = b >= 0 ? Math.max(0, 1 - (pesos[b] - pesos[a]) / ancho) : 0;
+      wb = wB / (wA + wB);
+      const sa = sondas[a], sb = sondas[b] ?? sa;
+      u.uSondaPos.value[0].set(...sa.pos); u.uSondaPos.value[1].set(...sb.pos);
+      u.uCajaMin.value[0].set(...sa.paralaje.min); u.uCajaMin.value[1].set(...sb.paralaje.min);
+      u.uCajaMax.value[0].set(...sa.paralaje.max); u.uCajaMax.value[1].set(...sb.paralaje.max);
+      u.uEnvB.value = wb > 0 ? sb.mapa : null;
+      const ca = sa.cubo, cb = sb.cubo, mx = (i: number) => ca[i] + (cb[i] - ca[i]) * wb;
+      u.uIrrSondaPos.value.set(mx(0), mx(2), mx(4));
+      u.uIrrSondaNeg.value.set(mx(1), mx(3), mx(5));
+    }
+    this.pesoSonda = wb;
+    u.uPesoB.value = this.bajo ? 0 : wb;
+    u.uRefNorm.value = n?.uniformes.uRefNorm.value ?? 0.35;
+
+    // Difusa: cubo ambiente del sitio.
+    const obj = this.cuboObjetivo;
+    obj.fill(0);
+    let averiada: Cubo | null = null;
+    if (this.luz) {
+      const m = this.luz.muestra(p);
+      for (let i = 0; i < 18; i++) obj[i] = m.indirecta[i] + m.directa[i];
+      averiada = m.averiada;
+      const li = luminanciasCubo(m.indirecta).reduce((x, y) => x + y, 0);
+      const lt = luminanciasCubo(obj).reduce((x, y) => x + y, 0);
+      this.fraccionInd += ((lt > 1e-6 ? li / lt : 1) - this.fraccionInd) * (this.cuboListo ? 1 - Math.exp(-this.dtLuz / RESPUESTA_LUZ) : 1);
+      u.uFraccionIndirecta.value = this.fraccionInd;
+    } else {
+      // sin nivel todavía: una luz gris tenue y uniforme
+      obj.fill(0.3);
+    }
+    // Calibración con las sondas: en el punto de captura de cada una, el cubo estimado debe dar la
+    // irradiancia que mide su panorama (la estimación queda a un 10 % salvo junto a la baliza, cuyo
+    // piloto no emite como un difusor plano). Se corrige con el cociente de las sondas que se funden.
+    let kCal = 1;
+    if (a >= 0 && this.calibracion.length) {
+      const ca = this.calibracion[a] || 1, cb = this.calibracion[b] || ca;
+      kCal = 1 / limitar(ca + (cb - ca) * wb, 0.5, 2);
+      for (let i = 0; i < 18; i++) obj[i] *= kCal;
+    }
+    const lin = this.vista.linterna() && this.impacto && this.luz;
+    if (lin) {
+      // rebote de la linterna en lo que alumbra (llega de frente, desde la dirección de la visual)
+      const h = this.impacto!;
+      const d = Math.max(0.5, h.t);
+      const alb = this.luz!.albedoEn(h, this.tmpRGB);
+      const k = (LINTERNA_CD * LINTERNA_OMEGA) / (Math.PI * d * d);
+      cam.getWorldDirection(this.tmpV);
+      sumarDireccional(obj, [this.tmpV.x, this.tmpV.y, this.tmpV.z], [alb[0] * COLOR_LINTERNA[0] * k, alb[1] * COLOR_LINTERNA[1] * k, alb[2] * COLOR_LINTERNA[2] * k]);
+    }
+    const f = this.cuboListo ? 1 - Math.exp(-this.dtLuz / RESPUESTA_LUZ) : 1;
+    acercarCubo(this.cuboFijo, obj, f);
+    this.cuboListo = true;
+    this.cubo.set(this.cuboFijo);
+    // Lo que cambia al instante en la escena también al instante aquí: el parpadeo de la averiada
+    // y el foco giratorio de la baliza.
+    if (averiada) {
+      const fa = this.nivel.lightmap?.averiada ? factorAveriada(this.tiempo) : 1;
+      for (let i = 0; i < 18; i++) this.cubo[i] += averiada[i] * fa * kCal;
+    }
+    const emerg = this.nivel.luces.find((l) => l.tipo === 'emergencia');
+    if (emerg && this.luz) {
+      const ang = baliza(this.tiempo).angulo;
+      const c = [emerg.pos[0], emerg.pos[1], emerg.pos[2] + BALIZA.adelanto];
+      const eje = [Math.sin(ang) * 2, 0.25, Math.cos(ang) * 2];
+      const le = Math.hypot(eje[0], eje[1], eje[2]);
+      const dir = [0, 0, 0], e = [0, 0, 0];
+      const pp = [p.x, p.y, p.z];
+      if (foco(pp, c, [eje[0] / le, eje[1] / le, eje[2] / le], BALIZA.intensidad, emerg.color, BALIZA.alcance, BALIZA.angulo, BALIZA.penumbra, dir, e)
+        && this.luz.visibleDesde(p, c, 'baliza')) sumarDireccional(this.cubo, dir, e);
+    }
+    for (let i = 0; i < 6; i++) u.uCubo.value[i].set(this.cubo[i * 3], this.cubo[i * 3 + 1], this.cubo[i * 3 + 2]);
+    u.uRadMin.value.copy(RADIANCIA_MINIMA);
   }
-  private readonly tmpColor = new THREE.Color();
+  private readonly tmpV = new THREE.Vector3();
+  private readonly tmpRGB: RGB = [0, 0, 0];
+  private dtLuz = Infinity;
+  private fraccionInd = 1;
 
   /**
    * Boca del arma en el mundo vista desde la cámara principal (`out`): el punto de la escena que cae
@@ -711,7 +831,7 @@ export class VistaArma {
       const c = (x: number) => limitar(x, -1, 2);
       Object.assign(pantalla, { x0: c(x0), y0: c(y0), x1: c(x1), y1: c(y1) });
     }
-    const t = u?.uTinte.value ?? new THREE.Color(1, 1, 1);
+    const t = mediaCubo(this.cubo);
     const fase = this.recargando ? 'recarga' : this.cambio ? 'cambio' : 'normal';
     return {
       cargado: !!d,
@@ -729,8 +849,12 @@ export class VistaArma {
       luzFogonazo: this.luzFogonazo,
       luzFogonazoActiva: this.compartida.disponible,
       luces: contarLuces(this.compartida.luz.parent, this.escena),
-      exposicion: u?.uExposicion.value ?? 1,
-      entornoReferencia: !!this.materiales[0]?.envMap && this.recortadas.includes(this.materiales[0].envMap),
+      exposicion: 1,
+      entornoNivel: !!this.materiales[0]?.envMap && !!this.vista.nivelCargado?.sondas.some((s) => s.mapa === this.materiales[0].envMap),
+      irradiancia: luminanciasCubo(this.cubo),
+      calibracion: this.calibracion,
+      rayos: this.luz?.rayos ?? 0,
+      msLuz: this.luz?.ms ?? 0,
       cargador: this.ultimo.cargador,
       cargadorVisible: this.ultimo.cargadorVisible,
       palanca: this.ultimo.palanca,
@@ -740,9 +864,10 @@ export class VistaArma {
       contador: this.contador?.texto ?? '',
       contadorRojo: this.contador?.rojo ?? false,
       contadorRepintados: this.contador?.repintados ?? 0,
-      tinte: [t.r, t.g, t.b],
-      luz: 0.2126 * t.r + 0.7152 * t.g + 0.0722 * t.b,
+      tinte: [t[0], t[1], t[2]],
+      luz: luminancia(t[0], t[1], t[2]),
       sonda: this.sonda,
+      pesoSonda: this.pesoSonda,
       reflejos: !!this.materiales[0]?.envMap,
       pared: this.pared,
       distanciaPared: this.distPared,
