@@ -160,6 +160,8 @@ Se actualiza al cerrar cada tarea.
 - H2.3c — hecha y fusionada: escupidor y coloso con modelo y animación en el juego (publicada). Pendiente: proyectil del escupidor provisional y grande, giro de cadera del coloso, muerte del coloso sin físicas, sacudida de cámara sin conectar
 - H2.8 — hecha y fusionada: proyectil real, sacudida de cámara, apariciones del coloso, tienda y señales (publicada). Pendiente: el glóbulo parece un globo melocotón; `radioLibre` de las apariciones no lo escribe el generador del nivel
 - H1.10 — hecha y fusionada: arma iluminada por la escena con la misma exposición, proyectil de sellante (publicada). Pendiente: el polímero del fusil brilla gris bajo las luminarias (rugosidad del modelo, exige regenerar texturas); humo y mancha del proyectil apenas visibles
+- **Bloqueante**: injugable en el móvil de Alex (Mali-G52: 7 fps en alto, 33 en bajo, 23 con 12 drones; el arma no carga). Medidas en `docs/tareas/H5.1.md`
+- H5.1 (sombreador de nivel barato, calidad automática, Opus), H5.2 (CPU de drones y simulación, arma que no carga, Opus) — en curso
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
