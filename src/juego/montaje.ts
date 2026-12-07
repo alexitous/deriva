@@ -9,6 +9,7 @@ import type { Jugador } from '../jugador/jugador';
 import type { Vista } from '../vista/vista';
 import { VistaProvisional } from '../vista/provisional';
 import { VistaArma } from '../vista/arma';
+import { VistaReptadores } from '../vista/enemigos/reptadores';
 import { Hud } from '../interfaz/hud';
 import { Pantallas } from '../interfaz/pantallas';
 import { ARMAS_ORDEN, type ArmaId } from '../sim/datos/armas';
@@ -80,6 +81,13 @@ export function instalarCombate(d: DepsCombate) {
   provisional.grupo.getObjectByName('fogonazo')?.layers.set(31);
   d.vista.alDibujar((cam, t) => arma.actualizar(cam, t));
   void arma.cargar(import.meta.env.BASE_URL + 'armas/');
+  // Las trazadoras salen de la boca real del arma.
+  provisional.origenTrazas = (cam, out) => arma.bocaEnMundo(cam, out);
+  // Reptador con su modelo (H1.4b): la vista provisional deja de dibujarlo si carga.
+  const reptadores = new VistaReptadores(d.vista, d.datos);
+  d.vista.anadir(reptadores.grupo);
+  d.vista.alDibujar((cam, t) => reptadores.actualizar(cam, t));
+  void reptadores.cargar(import.meta.env.BASE_URL + 'enemigos/').then((ok) => { if (ok) provisional.ocultar.add('reptador'); });
   const hud = new Hud();
   const raton = () => !d.tactil && !d.captura;
   const bloquear = () => { if (raton() && document.pointerLockElement !== d.lienzo) d.lienzo.requestPointerLock?.(); };
@@ -92,6 +100,7 @@ export function instalarCombate(d: DepsCombate) {
     hud.limpiar();
     provisional.limpiar();
     arma.limpiar();
+    reptadores.limpiar();
   }
   function pausar(on: boolean): void {
     juego.pausar(on);
@@ -132,6 +141,8 @@ export function instalarCombate(d: DepsCombate) {
     provisional,
     /** Arma en primera persona. */
     armaVista: arma,
+    /** Reptadores con su modelo. */
+    reptadores,
     /** Órdenes de combate (gatillo, recarga, arma). */
     controles: d.combate,
     /** Ayuda de puntería: factor de la velocidad de giro táctil. */
@@ -150,6 +161,7 @@ export function instalarCombate(d: DepsCombate) {
       const ev = juego.vaciarEventos();
       provisional.recibir(juego.partida, ev);
       arma.recibir(juego.partida, ev);
+      reptadores.recibir(juego.partida, ev);
       hud.actualizar(juego, ev, tiempo, provisional.escalaMira, d.jugador.vel > UMBRAL_MOVIENDOSE);
       if (juego.fase !== faseAnterior) {
         if (juego.fase === 'fin') { soltarPuntero(); d.combate.soltarTodo(); }
@@ -169,6 +181,8 @@ export function instalarCombate(d: DepsCombate) {
       provisional.limpiar();
       arma.recibir(null, []);
       arma.limpiar();
+      reptadores.recibir(null, []);
+      reptadores.limpiar();
       pantallas.actualizar();
     },
 

@@ -583,6 +583,148 @@ check('arma: presupuesto de llamadas con arma, linterna y fogonazo < 100', peorA
 check('arma: sin errores de consola', errores.length === errArma, errores.slice(errArma).join(' | '));
 await arm.close();
 
+// ───────────────────────── Reptador con su modelo (H1.4b) ─────────────────────────
+// Página propia a 844 × 390 con `?shot`. Con swiftshader cada fotograma dibujado cuesta segundos:
+// las animaciones largas se avanzan con `lab.pasosReptadores` (anima cada paso sin dibujar).
+const errRep = errores.length;
+const rep = await browser.newPage({ viewport: { width: 844, height: 390 }, deviceScaleFactor: 1 });
+rep.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`reptador ${m.type()}: ${m.text()}`); });
+rep.on('pageerror', (e) => errores.push('reptador ' + String(e)));
+rep.on('requestfailed', (r) => errores.push('reptador petición fallida: ' + r.url()));
+await rep.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
+await rep.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+await rep.waitForFunction('lab.reptadores().cargado || lab.reptadores().error', null, { timeout: 120000 });
+const RP = (fn, arg) => rep.evaluate(fn, arg);
+const shotRep = async (nombre) => {
+  // tres fotogramas más: el fogonazo del arma (dura dos) y su luz no deben salir en la captura
+  await RP(() => { lab.step(1 / 60, 1); lab.step(1 / 60, 1); lab.step(1 / 60, 1); });
+  await rep.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000 });
+};
+let rp = await RP(() => lab.reptadores());
+check('reptador: el modelo carga (23 partes, un material)', rp.cargado && !rp.error && rp.partes === 23 && rp.provisionalOculto,
+  `tris=${rp.triangulos} descarga=${(rp.bytes / 1e6).toFixed(2)} MB provisional oculto=${rp.provisionalOculto} ${rp.error ?? ''}`);
+
+// R1. Quince reptadores en la sala: llamadas de dibujo dentro del presupuesto (23 partes + sombras + halos).
+rp = await RP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.3, 0, 2.5); lab.look(0, -0.06); lab.step(1 / 60, 1);
+  let n = 0;
+  for (let i = 0; i < 15; i++) {
+    const z = -1.5 - Math.floor(i / 5) * 2.6 - (i % 2) * 0.6;
+    const x = -2.6 + (i % 5) * 1.3;
+    if (lab.aparecer('reptador', x, 0, z)) n++;
+  }
+  lab.step(1 / 60, 1);
+  const pasos = lab.pasosReptadores(240); // persiguen, se amontonan y atacan
+  lab.step(1 / 60, 1);
+  return { n, pasos, st: lab.state(), r: lab.reptadores() };
+});
+check('reptador: 15 a la vez, todos dibujados', rp.n === 15 && rp.r.dibujados === 15, `aparecidos=${rp.n} dibujados=${rp.r.dibujados} en cuadro=${rp.r.enCuadro}`);
+check('reptador: con 15 drones las llamadas de dibujo siguen < 100 (y los drones cuestan las mismas que con uno)',
+  rp.st.drawCalls < 100 && rp.r.llamadas <= 26, `calls=${rp.st.drawCalls} (reptadores ${rp.r.llamadas}) tris=${rp.st.triangulos}`);
+console.log(`     coste de animar 15 reptadores: ${rp.pasos.msMedia.toFixed(2)} ms/fotograma de media, ${rp.pasos.msMax.toFixed(1)} ms el peor`);
+check('reptador: los pies apoyados no patinan (< 1 cm entre fotogramas, 240 pasos con 15 drones)', rp.pasos.deslizamiento < 0.01 && rp.pasos.apoyadosMax > 30,
+  `deslizamiento=${(rp.pasos.deslizamiento * 100).toFixed(2)} cm, pie-apoyo=${(rp.pasos.errorPies * 100).toFixed(2)} cm, apoyados ${rp.pasos.apoyadosMin}-${rp.pasos.apoyadosMax}`);
+check('reptador: luz roja compartida en calidad alta', rp.r.luzRoja.activa && rp.r.luzRoja.intensidad > 0 && rp.r.reflejos, `luz=${rp.r.luzRoja.intensidad.toFixed(2)}`);
+
+// R2. Uno solo corriendo por el pasillo: la cadencia sigue a la velocidad y los pies no patinan.
+rp = await RP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.teleport(0, 0, -3.2); lab.look(0, -0.2); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0.2, 0, -13.5);
+  lab.step(1 / 60, 1);
+  return { pasos: lab.pasosReptadores(120), r: lab.reptadores() };
+});
+check('reptador: corriendo por el pasillo no patina', rp.pasos.deslizamiento < 0.01 && rp.r.drones.length === 1, `deslizamiento=${(rp.pasos.deslizamiento * 100).toFixed(2)} cm`);
+
+// R3. Capturas. A 2 m con linterna: se le deja venir y se pausa la partida.
+rp = await RP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0, 0, -3.5); lab.look(0, -0.5); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0.15, 0, -9);
+  lab.step(1 / 60, 1);
+  for (let i = 0; i < 400; i++) {
+    lab.pasosReptadores(1);
+    const d = lab.partida().lista[0];
+    if (d && Math.hypot(d.centro[0], d.centro[2] + 3.5) < 2.05) break;
+  }
+  lab.pausar(true);
+  lab.pasosReptadores(20);
+  lab.step(1 / 60, 1);
+  return lab.reptadores();
+});
+const dist2 = rp.drones[0] ? Math.hypot(rp.drones[0].pos[0], rp.drones[0].pos[2] + 3.5) : 0;
+check('reptador: captura a 2 m con linterna', rp.enCuadro === 1 && dist2 > 1.6 && dist2 < 2.4 && rp.drones[0].ojo > 0.5, `a ${dist2.toFixed(2)} m ojo=${rp.drones[0]?.ojo.toFixed(2)}`);
+await shotRep('dron_cerca');
+
+// Tres viniendo por el pasillo, sin linterna: lo primero que se ve son los ojos.
+rp = await RP(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(false);
+  lab.teleport(0.3, 0, -3.2); lab.look(0, -0.1); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', -0.45, 0, -14); lab.aparecer('reptador', 0.5, 0, -14.3); lab.aparecer('reptador', 0.05, 0, -13.2);
+  lab.step(1 / 60, 1);
+  lab.pasosReptadores(95);
+  lab.pausar(true);
+  lab.step(1 / 60, 1);
+  return lab.reptadores();
+});
+check('reptador: tres en el pasillo, en cuadro y persiguiendo', rp.enCuadro === 3 && rp.drones.every((d) => d.estado === 'perseguir' && d.ojo > 0.5),
+  rp.drones.map((d) => `${d.estado} z=${d.pos[2].toFixed(1)}`).join(', '));
+await shotRep('dron_pasillo');
+
+// Ataque: anticipación (se encoge, brazos atrás, el ojo sube) sincronizada con la carga de la simulación.
+rp = await RP(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0, 0, -3.5); lab.look(0, -0.95); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0.1, 0, -6);
+  lab.step(1 / 60, 1);
+  let carga = 0;
+  for (let i = 0; i < 600; i++) { lab.pasosReptadores(1); if (lab.partida().lista[0]?.estado === 'atacar') break; }
+  lab.pasosReptadores(18); // 0,3 s de los 0,4 s de carga
+  lab.pausar(true);
+  lab.step(1 / 60, 1);
+  carga = lab.partida().lista[0]?.estado;
+  return { r: lab.reptadores(), carga };
+});
+check('reptador: anticipación del ataque (estado atacar, ojo encendido)', rp.carga === 'atacar' && rp.r.drones[0]?.ojo > 3, `estado=${rp.carga} ojo=${rp.r.drones[0]?.ojo.toFixed(2)}`);
+await shotRep('dron_ataque');
+
+// Muerte: se desploma, chispas, el ojo se apaga y el cuerpo desaparece pasados unos segundos.
+rp = await RP(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0, 0, -3.5); lab.look(0, -0.45); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0.1, 0, -7.5);
+  lab.step(1 / 60, 1);
+  lab.pasosReptadores(45);
+  lab.disparar(true);
+  for (let i = 0; i < 240; i++) { const d = lab.partida().lista[0]; if (!d) break; lab.apuntarA(...d.centro); lab.pasosReptadores(1); }
+  lab.disparar(false);
+  const yaw = lab.state().yaw;
+  lab.look(yaw, -0.5);
+  lab.pasosReptadores(26);
+  lab.step(1 / 60, 1);
+  return lab.reptadores();
+});
+check('reptador: al morir queda el cadáver (desplomándose)', rp.cadaveres === 1 && rp.drones[0]?.muerto && rp.drones[0].tMuerte > 0.3 && rp.drones[0].tMuerte < 0.7,
+  `cadáveres=${rp.cadaveres} t=${rp.drones[0]?.tMuerte.toFixed(2)} s`);
+await shotRep('dron_muerte');
+rp = await RP(() => { lab.pasosReptadores(80); const a = lab.reptadores(); lab.pasosReptadores(280); return [a, lab.reptadores()]; });
+check('reptador: el ojo se apaga y el cuerpo sigue unos segundos', rp[0].cadaveres === 1 && rp[0].drones[0].ojo === 0, `t=${rp[0].drones[0]?.tMuerte.toFixed(2)} ojo=${rp[0].drones[0]?.ojo}`);
+check('reptador: el dron muerto desaparece', rp[1].dibujados === 0 && rp[1].cadaveres === 0, `dibujados=${rp[1].dibujados}`);
+
+// R4. Calidad baja: sin luz roja ni reflejos de sonda; vuelve en alta.
+rp = await RP(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.calidad('bajo'); lab.teleport(0, 0, -3.5); lab.look(0, -0.3); lab.step(1 / 60, 1);
+  lab.aparecer('reptador', 0, 0, -7); lab.step(1 / 60, 1); lab.pasosReptadores(30); lab.step(1 / 60, 1);
+  const bajo = lab.reptadores();
+  lab.calidad('alto'); lab.step(1 / 60, 1);
+  return [bajo, lab.reptadores()];
+});
+check('reptador: en calidad baja sin luz roja ni reflejos; en alta con ellos', !rp[0].luzRoja.activa && !rp[0].reflejos && rp[0].enCuadro === 1 && rp[1].luzRoja.activa && rp[1].reflejos);
+check('reptador: sin errores de consola', errores.length === errRep, errores.slice(errRep).join(' | '));
+await rep.close();
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');

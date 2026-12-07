@@ -146,6 +146,10 @@ export class VistaProvisional {
   readonly grupo = new THREE.Group();
   /** Píxeles CSS por unidad de tangente en vertical (para dibujar la dispersión en la mira). */
   escalaMira = 1;
+  /** Tipos que ya dibuja su modelo definitivo (aquí no se dibujan). */
+  readonly ocultar = new Set<TipoEnemigo>();
+  /** Boca real del arma en el mundo (origen de las trazadoras); false si no se conoce. */
+  origenTrazas: ((camara: THREE.PerspectiveCamera, out: THREE.Vector3) => boolean) | null = null;
 
   private readonly mallas = new Map<TipoEnemigo, THREE.InstancedMesh>();
   private readonly puntos: THREE.Points;
@@ -290,7 +294,8 @@ export class VistaProvisional {
         case 'disparo': {
           this.tFogonazo = 0.05;
           this.tamFogonazo = e.arma === 'escopeta' ? 0.42 : e.arma === 'pistola' ? 0.22 : 0.3;
-          const a = camara.localToWorld(BOCA.clone());
+          const a = new THREE.Vector3();
+          if (!this.origenTrazas?.(camara, a)) camara.localToWorld(a.copy(BOCA));
           const b = a.clone().addScaledVector(this.v.set(...e.direccion), 60);
           ultimaTraza = this.nuevaTraza(a, b, e.arma === 'pistola' ? [1.6, 1.4, 1.0] : [1.2, 1.6, 2.4]);
           break;
@@ -395,7 +400,7 @@ export class VistaProvisional {
     for (const t of TIPOS) cuenta.set(t, 0);
     const drones = this.partida?.gestor.drones ?? [];
     for (const d of drones) {
-      if (d.estado === 'inactivo') continue;
+      if (d.estado === 'inactivo' || this.ocultar.has(d.tipo)) continue;
       const malla = this.mallas.get(d.tipo)!;
       const i = cuenta.get(d.tipo)!;
       if (i >= MAX_POR_TIPO) continue;

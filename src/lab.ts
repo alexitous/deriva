@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import type { EntradaJugador } from './entrada/entrada';
 import type { Tactil, TipoToque } from './entrada/tactil';
 import type { Jugador } from './jugador/jugador';
@@ -5,6 +6,7 @@ import type { Vista } from './vista/vista';
 import type { NivelCalidad } from './vista/calidad';
 import type { EstadoNivel } from './vista/nivel';
 import type { EstadoArmaVista } from './vista/arma';
+import type { EstadoReptadores } from './vista/enemigos/reptadores';
 import type { CombateMontado, ResumenPartida } from './juego/montaje';
 import type { ArmaId } from './sim/datos/armas';
 import type { TipoEnemigo } from './sim/datos/enemigos';
@@ -74,6 +76,16 @@ export interface Lab {
   pausar(on: boolean): ResumenPartida;
   /** Arma en primera persona: carga, encuadre, retroceso, fogonazo, recarga, contador y luz. */
   armaVista(): EstadoArmaVista & { llamadas: number; triangulosDibujados: number };
+  /** Reptadores con su modelo: carga, drones dibujados, pies, coste y luz. */
+  reptadores(): EstadoReptadores & { provisionalOculto: boolean };
+  /** Ajuste fino del material de los reptadores (`especular`, `difuso`, `luzRoja`, `halo`). */
+  ajusteReptador(nombre: string, valor?: number): number | null;
+  /**
+   * `n` pasos de 1/60 s animando los reptadores en cada uno pero sin dibujar (con swiftshader cada
+   * fotograma dibujado cuesta segundos). Devuelve lo peor medido: deslizamiento de un pie apoyado
+   * entre pasos, distancia pie-apoyo, pies apoyados y milisegundos de CPU de la animación.
+   */
+  pasosReptadores(n: number): { deslizamiento: number; errorPies: number; apoyadosMin: number; apoyadosMax: number; msMedia: number; msMax: number };
 }
 
 declare global {
@@ -198,6 +210,36 @@ export function instalarLab(d: Deps): void {
     armaVista() {
       const i = d.vista.info();
       return { ...d.combate.armaVista.estado(), llamadas: i.llamadasArma, triangulosDibujados: i.triangulosArma };
+    },
+    reptadores() {
+      return { ...d.combate.reptadores.estado(), provisionalOculto: d.combate.provisional.ocultar.has('reptador') };
+    },
+    ajusteReptador(nombre, valor) {
+      return d.combate.reptadores.ajuste(nombre, valor);
+    },
+    pasosReptadores(n) {
+      const r = d.combate.reptadores;
+      const cam = new THREE.PerspectiveCamera();
+      cam.rotation.order = 'YXZ';
+      let t = r.ultimoTiempo;
+      const res = { deslizamiento: 0, errorPies: 0, apoyadosMin: Infinity, apoyadosMax: 0, msMedia: 0, msMax: 0 };
+      for (let i = 0; i < n; i++) {
+        d.avanzar(1 / 60);
+        t += 1 / 60;
+        d.combate.dibujar(t);
+        cam.position.set(...d.jugador.ojos);
+        cam.rotation.set(d.jugador.pitch, d.jugador.yaw, 0);
+        cam.updateMatrixWorld();
+        r.actualizar(cam, t);
+        const e = r.estado();
+        res.deslizamiento = Math.max(res.deslizamiento, e.deslizamiento);
+        res.errorPies = Math.max(res.errorPies, e.errorPies);
+        res.apoyadosMin = Math.min(res.apoyadosMin, e.apoyados);
+        res.apoyadosMax = Math.max(res.apoyadosMax, e.apoyados);
+        res.msMedia += e.ms / n;
+        res.msMax = Math.max(res.msMax, e.ms);
+      }
+      return res;
     },
   };
 }
