@@ -190,6 +190,9 @@ export class VistaProvisional {
   readonly ocultar = new Set<TipoEnemigo>();
   /** Boca real del arma en el mundo (origen de las trazadoras); false si no se conoce. */
   origenTrazas: ((camara: THREE.PerspectiveCamera, out: THREE.Vector3) => boolean) | null = null;
+  /** Posición dibujada de un proyectil (sale de la boca real del escupidor); false = la de la simulación. */
+  ajusteProyectil: ((id: number, pos: Vec3, out: Vec3) => boolean) | null = null;
+  private readonly posProyectil: Vec3 = [0, 0, 0];
 
   private readonly mallas = new Map<TipoEnemigo, THREE.InstancedMesh>();
   private readonly mallaRecogidas: THREE.InstancedMesh;
@@ -604,8 +607,9 @@ export class VistaProvisional {
     // Proyectiles de los escupidores: núcleo brillante y halo.
     for (const p of this.partida?.gestor.proyectiles.lista ?? []) {
       if (!p.activo) continue;
-      poner(p.pos, 2.6, 0.7, 3, p.radio * 2.6);
-      poner(p.pos, 3, 2.6, 3, p.radio * 0.9);
+      const q = this.ajusteProyectil?.(p.id, p.pos, this.posProyectil) ? this.posProyectil : p.pos;
+      poner(q, 2.6, 0.7, 3, p.radio * 2.6);
+      poner(q, 3, 2.6, 3, p.radio * 0.9);
     }
     for (const p of this.particulas) {
       const k = p.vida / p.vidaMax;

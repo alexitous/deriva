@@ -64,8 +64,8 @@ function rango(r: [number, number] | undefined, def: [number, number]): [number,
   return [x[0] * GRAD, x[1] * GRAD];
 }
 
-/** Prepara las seis patas a partir del JSON del modelo. */
-export function prepararPatas(datos: DatosReptador): Pata[] {
+/** Prepara las patas (seis del reptador, cuatro del escupidor) a partir del JSON del modelo. */
+export function prepararPatas(datos: Pick<DatosReptador, 'patas' | 'partes' | 'puntos'>): Pata[] {
   return datos.patas.map((p: PataReptador) => {
     const [nc, nf, nt] = p.nodos;
     const pc = datos.partes[nc], pf = datos.partes[nf], pt = datos.partes[nt];

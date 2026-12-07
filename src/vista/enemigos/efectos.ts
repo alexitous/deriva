@@ -3,6 +3,8 @@
 // - `Halos`: resplandor del ojo, un cuadrado de cara a la cámara por dron (aditivo); de lejos no
 //   baja de un tamaño mínimo en pantalla, para que el ojo sea lo primero que se ve en la oscuridad.
 // - `Chispas`: partículas de la muerte en un único `Points`.
+// `EfectosDrones` reúne los tres para que todos los tipos de dron los compartan (tres llamadas en
+// total, no tres por tipo).
 import * as THREE from 'three';
 import type { Azar } from '../../sim/azar';
 
@@ -231,6 +233,12 @@ export class Chispas {
   }
 
   avanzar(dt: number): void {
+    this.simular(dt);
+    this.subir();
+  }
+
+  /** Mueve las chispas `dt` s (sin mandarlas a la GPU). */
+  simular(dt: number): void {
     const l = this.lista;
     let j = 0;
     for (let i = 0; i < l.length; i++) {
@@ -247,6 +255,12 @@ export class Chispas {
       l[j++] = c;
     }
     l.length = j;
+  }
+
+  /** Manda las chispas a la GPU. */
+  subir(): void {
+    const l = this.lista;
+    const j = l.length;
     const g = this.puntos.geometry;
     const pos = g.getAttribute('position') as THREE.BufferAttribute;
     const col = g.getAttribute('color') as THREE.BufferAttribute;
@@ -267,5 +281,45 @@ export class Chispas {
       col.needsUpdate = true;
       tam.needsUpdate = true;
     }
+  }
+}
+
+/**
+ * Sombras, halos y chispas compartidos por todos los tipos de dron. Cada vista llama a `fotograma`
+ * al empezar su `actualizar` (solo el primero del fotograma vacía las listas y mueve las chispas) y a
+ * `terminar` al acabar (sube lo que haya).
+ */
+export class EfectosDrones {
+  readonly grupo = new THREE.Group();
+  readonly manchas: Manchas;
+  readonly halos: Halos;
+  readonly chispas: Chispas;
+  private ultimo: number | null = null;
+
+  constructor(capacidad: number, azar: Azar, maxChispas = 320) {
+    this.manchas = new Manchas(capacidad);
+    this.halos = new Halos(capacidad * 2);
+    this.chispas = new Chispas(maxChispas, azar);
+    this.grupo.name = 'efectos_drones';
+    this.grupo.add(this.manchas.malla, this.halos.malla, this.chispas.puntos);
+  }
+
+  fotograma(tiempo: number, dt: number): void {
+    if (tiempo === this.ultimo) return;
+    this.ultimo = tiempo;
+    this.manchas.empezar();
+    this.halos.empezar();
+    this.chispas.simular(dt);
+  }
+
+  terminar(): void {
+    this.manchas.terminar();
+    this.halos.terminar();
+    this.chispas.subir();
+  }
+
+  /** Llamadas de dibujo de los efectos en este fotograma. */
+  get llamadas(): number {
+    return (this.manchas.malla.visible ? 1 : 0) + (this.halos.malla.visible ? 1 : 0) + (this.chispas.puntos.visible ? 1 : 0);
   }
 }

@@ -966,6 +966,234 @@ await shot('hud_tactil');
 await ev(() => { lab.reset(); lab.step(1 / 60, 1); });
 check('economía: sin errores de consola', errores.length === errEco, errores.slice(errEco).join(' | '));
 
+// ───────────────────────── Escupidor y coloso con su modelo (H2.3c) ─────────────────────────
+// Página propia a 1280 × 720 (×2 de densidad) con `?shot`; las capturas se recortan alrededor del dron
+// (`lab.proyectar`), así que salen con el doble de detalle que el recorte de una pantalla normal.
+// Las animaciones largas se avanzan con `lab.pasosEnemigos` (anima los tres tipos sin dibujar).
+const errEne = errores.length;
+const ene = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 2 });
+ene.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`enemigos ${m.type()}: ${m.text()}`); });
+ene.on('pageerror', (e) => errores.push('enemigos ' + String(e)));
+ene.on('requestfailed', (r) => errores.push('enemigos petición fallida: ' + r.url()));
+await ene.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
+await ene.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+await ene.waitForFunction('(lab.escupidores().cargado || lab.escupidores().error) && (lab.colosos().cargado || lab.colosos().error) && lab.reptadores().cargado', null, { timeout: 120000 });
+const EN = (fn, arg) => ene.evaluate(fn, arg);
+/** Captura recortada (ancho × alto) centrada en el punto del mundo `p` (o en todo si no cae en pantalla). */
+const shotEne = async (nombre, p, ancho = 640, alto = 360) => {
+  const c = await EN(({ p }) => { lab.step(1 / 60, 1); lab.step(1 / 60, 1); return lab.proyectar(p[0], p[1], p[2]); }, { p });
+  const clip = c ? { x: Math.max(0, Math.min(1280 - ancho, c[0] - ancho / 2)), y: Math.max(0, Math.min(720 - alto, c[1] - alto / 2)), width: ancho, height: alto } : undefined;
+  await ene.screenshot({ path: path.join(OUT, nombre + '.png'), timeout: 400000, clip });
+};
+/** Yaw para mirar de (x, z) a (tx, tz) (0 mira a -Z). */
+const yawA = (x, z, tx, tz) => Math.atan2(-(tx - x), -(tz - z));
+
+let es = await EN(() => lab.escupidores());
+let co = await EN(() => lab.colosos());
+check('enemigos: el escupidor carga (18 partes, una llamada, provisional oculto)', es.cargado && !es.error && es.partes === 18 && es.provisionalOculto && es.lod.listo,
+  `tris=${es.triangulos} (lejos ${es.lod.triangulosSimple}) descarga=${(es.bytes / 1e6).toFixed(2)} MB ${es.error ?? ''}`);
+check('enemigos: el coloso carga (16 partes, una llamada, provisional oculto)', co.cargado && !co.error && co.partes === 16 && co.provisionalOculto,
+  `tris=${co.triangulos} descarga=${(co.bytes / 1e6).toFixed(2)} MB golpe: hombro ${co.golpe.hombro}° codo ${co.golpe.codo}° maza a ${co.golpe.altura.toFixed(3)} m ${co.error ?? ''}`);
+
+// N1. Escupidor a unos metros: se aleja mirando al jugador; dibujado a escala 1,25 (boca a 0,70 × 1,25 m).
+es = await EN(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.2, 0, -1.5); lab.look(0, -0.08);
+  lab.aparecer('escupidor', 0.2, 0, -5);
+  lab.step(1 / 60, 1);
+  const pasos = lab.pasosEnemigos(105);
+  return { pasos, e: lab.escupidores() };
+});
+let d0 = es.e.drones[0];
+check('escupidor: marcha a cuatro patas sin que patinen los pies (< 1,5 cm entre fotogramas)', es.pasos.escupidor.deslizamiento < 0.015 && es.pasos.escupidor.apoyadosMax >= 3 && d0.estado === 'recolocar',
+  `deslizamiento=${(es.pasos.escupidor.deslizamiento * 100).toFixed(2)} cm error=${(es.pasos.escupidor.errorPies * 100).toFixed(2)} cm apoyados ${es.pasos.escupidor.apoyadosMin}-${es.pasos.escupidor.apoyadosMax} estado=${d0.estado}`);
+check('escupidor: dibujado a escala 1,25 (boca a ≈ 0,87 m del suelo)', es.e.escala === 1.25 && d0.boca[1] - d0.pos[1] > 0.78 && d0.boca[1] - d0.pos[1] < 0.98,
+  `boca a ${(d0.boca[1] - d0.pos[1]).toFixed(3)} m`);
+await EN((d) => { lab.look(Math.atan2(-(d.pos[0] - 0.2), -(d.pos[2] + 1.5)) - 0.12, -0.12); lab.pausar(true); lab.pasosEnemigos(1); }, d0);
+await shotEne('escupidor', [d0.pos[0], d0.pos[1] + 0.55, d0.pos[2]], 400, 225);
+
+// N2. Disparo: se planta, el depósito pulsa; al disparar, retroceso del cañón, el líquido baja y el
+// proyectil sale de la boca (se dibuja desde ella y converge a la trayectoria de la simulación).
+es = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.2, 0, -1); lab.look(0, 0);
+  lab.aparecer('escupidor', 0, 0, -8.6);
+  lab.step(1 / 60, 1);
+  let i = 0;
+  for (; i < 900; i++) { lab.pasosEnemigos(1); const p = lab.partida().lista[0]; if (p && p.estado === 'atacar' && lab.escupidores().drones[0].deposito > 3) break; }
+  const d = lab.escupidores().drones[0];
+  lab.look(Math.atan2(-(d.pos[0] - 0.2), -(d.pos[2] + 1)) - 0.1, -0.03);
+  const carga = lab.escupidores().drones[0];
+  const estado = lab.partida().lista[0]?.estado;
+  return { i, estado, carga, n0: lab.escupidores().disparos };
+});
+await EN(() => lab.step(1 / 60, 1));
+await ene.screenshot({ path: path.join(OUT, 'escupidor_carga.png'), timeout: 400000, clip: await EN((d) => { const c = lab.proyectar(d.pos[0], d.pos[1] + 0.55, d.pos[2]); return c ? { x: Math.max(0, Math.min(1280 - 400, c[0] - 200)), y: Math.max(0, Math.min(720 - 225, c[1] - 112)), width: 400, height: 225 } : undefined; }, es.carga) });
+check('escupidor: al cargar el disparo se planta y el depósito pulsa', es.estado === 'atacar' && es.carga.deposito > 2.4,
+  `estado=${es.estado} depósito=${es.carga.deposito.toFixed(2)} tras ${es.i} pasos`);
+// el disparo llega: un fotograma dibujado (el proyectil se dibuja por primera vez) y otro más
+es = await EN((n0) => {
+  let j = 0;
+  while (lab.escupidores().disparos === n0 && j < 90) { lab.step(1 / 60, 1); j++; }
+  const proy = lab.escupidores().proyectil;
+  lab.step(1 / 60, 1);
+  const e = lab.escupidores();
+  return { j, e, proy, d: e.drones[0] };
+}, es.n0);
+check('escupidor: al disparar retrocede el cañón y baja el líquido del depósito', es.e.disparos >= 1 && es.d.retroceso > 0.3 && es.d.nivel < 0.7,
+  `disparos=${es.e.disparos} retroceso=${es.d.retroceso.toFixed(2)} nivel=${es.d.nivel.toFixed(2)}`);
+check('escupidor: el proyectil sale de la boca del cañón (< 3 cm en el primer fotograma)', !!es.proy && es.proy.distBoca < 0.03,
+  `a ${es.proy ? (es.proy.distBoca * 100).toFixed(1) : '?'} cm de la boca (la simulación lo lanza a ${es.proy ? (es.proy.distSim * 100).toFixed(0) : '?'} cm de ella)`);
+d0 = es.d;
+await EN(() => lab.pausar(true));
+await ene.screenshot({ path: path.join(OUT, 'escupidor_disparo.png'), timeout: 400000, clip: await EN((d) => { const c = lab.proyectar(d.pos[0], d.pos[1] + 0.6, d.pos[2] + 0.6); return c ? { x: Math.max(0, Math.min(1280 - 400, c[0] - 200)), y: Math.max(0, Math.min(720 - 225, c[1] - 112)), width: 400, height: 225 } : undefined; }, d0) });
+es = await EN(() => { lab.pausar(false); lab.pasosEnemigos(90); return lab.escupidores().drones[0]; });
+check('escupidor: el depósito se rellena durante la recarga', es.nivel > d0.nivel + 0.2, `nivel ${d0.nivel.toFixed(2)} → ${es.nivel.toFixed(2)}`);
+
+// N3. Coloso: marcha pesada hacia el jugador, los pies no patinan y cada pisada publica una sacudida.
+co = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.2, 0, 0); lab.look(0, -0.02);
+  lab.aparecer('coloso', 0, 0, -11);
+  lab.step(1 / 60, 1);
+  lab.pasosEnemigos(150); // aparece
+  // cadencia: pisadas mientras persigue andando (la embestida, a 9 m/s, va aparte)
+  let pisadas = 0, t = 0, prev = lab.colosos().pisadas;
+  const pasos = { coloso: { deslizamiento: 0, errorPies: 0, peorPie: '' } };
+  for (let i = 0; i < 150; i++) {
+    const r = lab.pasosEnemigos(1);
+    const c = lab.colosos();
+    if (c.drones[0].estado === 'perseguir' && i > 30) { pisadas += c.pisadas - prev; t += 1 / 60; }
+    prev = c.pisadas;
+    if (r.coloso.errorPies > pasos.coloso.errorPies) pasos.coloso.peorPie = r.coloso.peorPie;
+    pasos.coloso.deslizamiento = Math.max(pasos.coloso.deslizamiento, r.coloso.deslizamiento);
+    pasos.coloso.errorPies = Math.max(pasos.coloso.errorPies, r.coloso.errorPies);
+  }
+  return { pasos, c: lab.colosos(), pisadas, t };
+});
+d0 = co.c.drones[0];
+check('coloso: marcha bípeda con los pies clavados, también girando (< 1 cm entre fotogramas, apoyo a < 2 cm)', co.pasos.coloso.deslizamiento < 0.01 && co.pasos.coloso.errorPies < 0.02,
+  `deslizamiento=${(co.pasos.coloso.deslizamiento * 100).toFixed(2)} cm error=${(co.pasos.coloso.errorPies * 100).toFixed(2)} cm (${co.pasos.coloso.peorPie}) estado=${d0.estado}`);
+await EN((d) => { lab.look(Math.atan2(-(d.pos[0] - 0.2), -(d.pos[2])) - 0.2, 0.05); lab.pausar(true); lab.pasosEnemigos(1); }, d0);
+await shotEne('coloso', [d0.pos[0], d0.pos[1] + 1.1, d0.pos[2]], 800, 450);
+// cadencia en recta: desde el fondo de la sala hacia el fondo del pasillo (a más de 12 m no embiste)
+const ca = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.teleport(0.2, 0, -14.2); lab.aparecer('coloso', 0, 0, 2.6);
+  lab.step(1 / 60, 1); lab.pasosEnemigos(150);
+  let pisadas = 0, t = 0, prev = lab.colosos().pisadas;
+  for (let i = 0; i < 150; i++) {
+    lab.pasosEnemigos(1);
+    const c = lab.colosos();
+    if (c.drones[0].estado === 'perseguir') { pisadas += c.pisadas - prev; t += 1 / 60; }
+    prev = c.pisadas;
+  }
+  return { pisadas, t, ultima: lab.colosos().ultimaSacudida };
+});
+check('coloso: pasos lentos en recta que publican el evento de pisada (< 5 pisadas/s a 1,8 m/s; el reptador pasa de 10)', ca.t > 1 && ca.pisadas >= 2 && ca.pisadas / ca.t < 5 && ca.ultima?.tipo === 'pisada',
+  `${ca.pisadas} pisadas en ${ca.t.toFixed(2)} s (${(ca.pisadas / Math.max(ca.t, 1e-3)).toFixed(1)}/s; girando 180°: ${(co.pisadas / Math.max(co.t, 1e-3)).toFixed(1)}/s)`);
+
+// N4. Golpe de maza: anticipación larga y golpe contra el suelo sincronizado con la simulación.
+co = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.1, 0, -1); lab.look(0, -0.15);
+  lab.aparecer('coloso', 0, 0, -3.8);
+  lab.step(1 / 60, 1);
+  let i = 0, carga = null;
+  for (; i < 600; i++) {
+    lab.pasosEnemigos(1);
+    const p = lab.partida().lista[0];
+    if (p && p.estado === 'atacar' && !carga) carga = { i };
+    if (carga && i - carga.i === 50) carga.arriba = lab.colosos().drones[0];
+    if (carga && p && p.estado !== 'atacar') break;
+  }
+  // el golpe llega con el final de la carga: la maza baja en 0,11 s
+  const golpes0 = lab.colosos().golpes;
+  lab.pasosEnemigos(9);
+  const c = lab.colosos();
+  return { i, carga, c, golpes0, sac: lab.sacudida() };
+});
+d0 = co.c.drones[0];
+check('coloso: anticipación del golpe (maza arriba)', !!co.carga?.arriba && co.carga.arriba.maza[1] > 1.6, `maza a ${co.carga?.arriba?.maza[1].toFixed(2)} m`);
+check('coloso: la maza golpea el suelo al acabar la carga y sacude la cámara', d0.maza[1] < 0.12 && co.c.golpes > co.golpes0 && co.sac > 0.2,
+  `maza a ${d0.maza[1].toFixed(3)} m, sacudida ${co.sac.toFixed(2)}`);
+// de cara al coloso la maza (su brazo izquierdo) cae a la derecha de la pantalla, tras el arma: se mira a ella
+await EN((d) => { lab.pausar(true); const j = lab.state().ojos; lab.look(Math.atan2(-(d.maza[0] - j[0]), -(d.maza[2] - j[2])) + 0.05, -0.42); lab.step(1 / 60, 1); lab.step(1 / 60, 1); }, d0);
+await ene.screenshot({ path: path.join(OUT, 'coloso_golpe.png'), timeout: 400000 });
+
+// N5. Núcleo de la espalda: azul con vida, naranja con poca; destello al herirle por detrás.
+co = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.6, 0, -0.5); lab.look(0, -0.02);
+  lab.aparecer('coloso', 0.2, 0, -4.2); // aparece mirando a -Z: de espaldas al jugador
+  lab.step(1 / 60, 1);
+  lab.pasosEnemigos(95);
+  lab.pausar(true);
+  lab.pasosEnemigos(30);
+  return lab.colosos().drones[0];
+});
+check('coloso: núcleo azul con la vida entera', co.nucleo.color[2] > co.nucleo.color[0] && co.nucleo.brillo > 1, `color=${co.nucleo.color.map((x) => x.toFixed(2))} brillo=${co.nucleo.brillo.toFixed(2)}`);
+await EN((d) => { lab.look(Math.atan2(-(d.pos[0] - 0.6), -(d.pos[2] + 0.5)) - 0.15, 0.1); lab.pasosEnemigos(1); }, co);
+await shotEne('coloso_espalda', [co.pos[0], co.pos[1] + 1.3, co.pos[2]], 800, 450);
+co = await EN(() => {
+  const id = lab.partida().lista[0].id;
+  lab.pausar(false);
+  for (let i = 0; i < 8; i++) lab.danar(id, 60, false);
+  lab.danar(id, 20, true); // por la espalda: destello del núcleo
+  lab.step(1 / 60, 1, false);
+  lab.pausar(true);
+  lab.pasosEnemigos(2);
+  const flash = lab.colosos().drones[0];
+  lab.pasosEnemigos(90);
+  return { flash, d: lab.colosos().drones[0], partida: lab.partida().lista[0] };
+});
+check('coloso: el núcleo pasa a naranja con poca vida', co.d.nucleo.naranja > 0.8 && co.d.nucleo.color[0] > co.d.nucleo.color[2] && co.d.vida < 0.25,
+  `vida ${(co.d.vida * 100).toFixed(0)} % color=${co.d.nucleo.color.map((x) => x.toFixed(2))}`);
+check('coloso: destello del núcleo al recibir daño en la espalda', co.flash.nucleo.brillo > co.d.nucleo.brillo + 1.5, `brillo ${co.flash.nucleo.brillo.toFixed(2)} (luego ${co.d.nucleo.brillo.toFixed(2)})`);
+await shotEne('coloso_espalda_naranja', [co.d.pos[0], co.d.pos[1] + 1.3, co.d.pos[2]], 800, 450);
+
+// N6. Muerte: se arrodilla, se desploma con chispas y el núcleo se apaga.
+co = await EN(() => {
+  const id = lab.partida().lista[0].id;
+  lab.pausar(false);
+  lab.danar(id, 150, false);
+  lab.pasosEnemigos(40);
+  const rodillas = lab.colosos().drones[0];
+  lab.pasosEnemigos(110);
+  return { rodillas, d: lab.colosos().drones[0], c: lab.colosos() };
+});
+check('coloso: al morir se arrodilla y se desploma y el núcleo se apaga', co.rodillas.muerto && co.d.muerto && co.d.nucleo.brillo === 0 && co.d.ojo === 0 && co.d.torso < -0.5,
+  `t=${co.d.tMuerte.toFixed(2)} torso=${(co.d.torso * 57.3).toFixed(0)}° núcleo=${co.d.nucleo.brillo}`);
+await shotEne('coloso_muerte', [co.d.pos[0], co.d.pos[1] + 0.5, co.d.pos[2]], 800, 450);
+
+// N7. Mezcla del peor caso de la partida (oleada 10: hasta 15 vivos, con escupidores y dos colosos):
+// 7 reptadores, 6 escupidores y 2 colosos en cuadro, con linterna. Presupuesto de dibujo y de CPU.
+let mz = await EN(() => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.3, 0, 2.6); lab.look(0, -0.08);
+  const sitio = [];
+  for (let i = 0; i < 7; i++) sitio.push(['reptador', -2.6 + i * 0.85, -0.6 - (i % 2) * 0.6]);
+  for (let i = 0; i < 6; i++) sitio.push(['escupidor', -2.5 + i * 1, -2.2 - (i % 2) * 0.5]);
+  sitio.push(['coloso', 0, -6], ['coloso', 0, -9.5]);
+  let n = 0;
+  for (const [t, x, z] of sitio) if (lab.aparecer(t, x, 0, z)) n++;
+  lab.step(1 / 60, 1);
+  const pasos = lab.pasosEnemigos(70);
+  lab.teleport(0.3, 0, 2.6); lab.look(0, -0.08);
+  lab.pausar(true);
+  lab.step(1 / 60, 1);
+  return { n, pasos, st: lab.state(), r: lab.reptadores(), e: lab.escupidores(), c: lab.colosos(), a: lab.armaVista() };
+});
+const llamadasDrones = mz.r.llamadas + mz.e.llamadas + mz.c.llamadas;
+check('mezcla: 7 reptadores, 6 escupidores y 2 colosos dibujados', mz.n === 15 && mz.r.dibujados === 7 && mz.e.dibujados === 6 && mz.c.dibujados === 2,
+  `aparecidos=${mz.n} en cuadro r=${mz.r.enCuadro} e=${mz.e.enCuadro} c=${mz.c.enCuadro}`);
+check('mezcla: presupuesto con el peor caso (< 100 llamadas, < 300.000 triángulos, con linterna)', mz.st.drawCalls < 100 && mz.st.triangulos < 300000,
+  `calls=${mz.st.drawCalls} (drones ${llamadasDrones}: reptador ${mz.r.llamadas}, escupidor ${mz.e.llamadas}, coloso ${mz.c.llamadas}) tris=${mz.st.triangulos} (drones ${mz.r.triangulosDibujados + mz.e.triangulosDibujados + mz.c.triangulosDibujados})`);
+console.log(`     CPU de animar la mezcla: ${mz.pasos.msMedia.toFixed(2)} ms/fotograma de media, ${mz.pasos.msMax.toFixed(1)} ms el peor (reptador ${mz.pasos.reptador.msMedia.toFixed(2)}, escupidor ${mz.pasos.escupidor.msMedia.toFixed(2)}, coloso ${mz.pasos.coloso.msMedia.toFixed(2)})`);
+await ene.screenshot({ path: path.join(OUT, 'mezcla.png'), timeout: 400000 });
+check('mezcla: sin errores de consola', errores.length === errEne, errores.slice(errEne).join(' | '));
+await ene.close();
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');

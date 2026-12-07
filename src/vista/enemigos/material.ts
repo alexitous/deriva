@@ -1,5 +1,6 @@
-// Material único del reptador: PBR con el atlas (color, normales, ORM, emisivo) y dos atributos por
-// instancia que comparten las 23 mallas (un solo programa, ningún material por dron):
+// Material de los drones (reptador, escupidor, coloso): PBR con el atlas (color, normales, ORM,
+// emisivo) y atributos por instancia que comparten todas las mallas de un tipo (un solo programa,
+// ningún material por dron):
 // - `aLuz` (vec4): rgb = tinte de la luz de la zona (multiplica la luz indirecta y los reflejos de
 //   la sonda, como en el arma); w = multiplicador del emisivo (el ojo, o el testigo en su malla).
 // - `aDestello` (float): destello blanco al recibir daño y chispazos al morir.
@@ -7,12 +8,17 @@
 // oclusión del ORM se aplica más marcada, también a la luz directa (la linterna no debe borrar las
 // juntas: el dron de juguete salía de una pintura limpia y uniforme bajo el foco).
 //
-// Variante `lod` (drones lejanos): una sola malla con las 23 partes simplificadas y el índice de la
-// parte en `aParte`; la matriz de cada parte de cada dron se lee de una textura (`uMatrices`, una fila
-// por instancia, cuatro téxeles por parte), así que todos los drones lejanos son una llamada.
+// Variante `fundido`: una sola malla con todas las partes del dron (completas o simplificadas, ver
+// `fundido.ts`) y el índice de la parte en `aParte`; la matriz de cada parte de cada dron se lee de
+// una textura (`uMatrices`, una fila por instancia, cuatro téxeles por parte), así que todos los
+// drones de un tipo son una llamada. Cada parte elige en `aCanal` de qué atributo por instancia toma
+// la luz y el emisivo: 0 = `aLuz` (ojo), 1 = `aLuzT` (testigo), 2 = `aLuzE` (depósito, núcleo), y
+// este último además un color que multiplica el emisivo (`aEmiCol`: el núcleo pasa de azul a naranja).
 import * as THREE from 'three';
 import type { DatosReptador } from './datos';
 import type { TexturasReptador } from './carga';
+
+export type UniformeMatrices = { value: THREE.DataTexture | null };
 
 export interface UniformesReptador {
   /** Fuerza de los reflejos de la sonda. */
@@ -31,8 +37,6 @@ export interface UniformesReptador {
   uEspecularDirecto: { value: number };
   /** Multiplicador del emisivo (ojo y sensores). */
   uEmisivo: { value: number };
-  /** Matrices de las partes por instancia (solo la variante `lod`). */
-  uMatrices: { value: THREE.DataTexture | null };
 }
 
 const PARS_V = /* glsl */ `
@@ -44,7 +48,11 @@ varying float vDestello;
 
 const PARS_V_LOD = /* glsl */ `
 attribute vec4 aLuzT;
+attribute vec4 aLuzE;
+attribute vec3 aEmiCol;
+attribute float aCanal;
 attribute float aParte;
+varying vec3 vEmiCol;
 uniform highp sampler2D uMatrices;
 // la matriz de instancia de three se sustituye por la de la parte, leída de la textura
 mat4 mParteDron;
@@ -87,9 +95,9 @@ const COLOR = /* glsl */ `
 }
 `;
 
-const EMISIVO = /* glsl */ `
+const EMISIVO = (fundido: boolean) => /* glsl */ `
 #include <emissivemap_fragment>
-totalEmissiveRadiance *= vLuz.w * uEmisivo;
+totalEmissiveRadiance *= vLuz.w * uEmisivo${fundido ? ' * vEmiCol' : ''};
 totalEmissiveRadiance += ( diffuseColor.rgb * 3.0 + vec3( 0.6, 0.5, 0.4 ) ) * vDestello;
 `;
 
@@ -125,20 +133,25 @@ export function crearUniformes(): UniformesReptador {
     uOclusionDirecta: { value: 0.75 },
     uEspecularDirecto: { value: 1 },
     uEmisivo: { value: 1.6 },
-    uMatrices: { value: null },
   };
 }
 
 export interface OpcionesMaterial {
-  /** Variante de los drones lejanos (matrices por textura). */
-  lod?: boolean;
-  /** Índice de la parte del testigo (su emisivo va en `aLuzT.w`), para la variante `lod`. */
-  testigo?: number;
+  /** Variante fundida (todas las partes en una malla, matrices por textura): su textura de matrices. */
+  matrices?: UniformeMatrices;
+  /** Nombre del material (para depurar). */
+  nombre?: string;
 }
 
+/** Material del reptador (el de siempre). */
 export function materialReptador(datos: DatosReptador, tex: TexturasReptador, u: UniformesReptador, op: OpcionesMaterial = {}): THREE.MeshStandardMaterial {
+  return materialDron(datos.materiales.reptador.intensidad_emisiva, tex, u, { nombre: op.matrices ? 'reptador_lod' : 'reptador', ...op });
+}
+
+/** Material de un dron con su atlas. `intensidad`: la intensidad emisiva del JSON. */
+export function materialDron(intensidad: number, tex: TexturasReptador, u: UniformesReptador, op: OpcionesMaterial = {}): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({
-    name: op.lod ? 'reptador_lod' : 'reptador',
+    name: op.nombre ?? 'dron',
     map: tex.color,
     // la pintura amarilla del atlas, bajo la linterna y con AgX (exposición 2), se quemaba hasta el
     // crema: más oscura, el tono sobrevive a la compresión de las luces altas
@@ -152,28 +165,29 @@ export function materialReptador(datos: DatosReptador, tex: TexturasReptador, u:
     metalness: 1,
     emissive: new THREE.Color(1, 1, 1),
     emissiveMap: tex.emisivo,
-    emissiveIntensity: datos.materiales.reptador.intensidad_emisiva,
+    emissiveIntensity: intensidad,
     envMapIntensity: 1,
     side: THREE.DoubleSide,
   });
-  const lod = !!op.lod;
+  const lod = !!op.matrices;
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, u);
+    if (op.matrices) sh.uniforms.uMatrices = op.matrices;
     let v = sh.vertexShader.replace('#include <common>', '#include <common>\n' + PARS_V + (lod ? PARS_V_LOD : ''));
     if (lod) {
       v = v.replace('void main() {', INICIO_LOD)
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\nvLuz = abs( aParte - ${(op.testigo ?? -1).toFixed(1)} ) < 0.5 ? aLuzT : aLuz;\nvDestello = aDestello;`);
+        .replace('#include <begin_vertex>', '#include <begin_vertex>\nvLuz = aCanal < 0.5 ? aLuz : ( aCanal < 1.5 ? aLuzT : aLuzE );\nvEmiCol = aCanal > 1.5 ? aEmiCol : vec3( 1.0 );\nvDestello = aDestello;');
     } else {
       v = v.replace('#include <begin_vertex>', '#include <begin_vertex>\nvLuz = aLuz;\nvDestello = aDestello;');
     }
     sh.vertexShader = v;
     sh.fragmentShader = sh.fragmentShader
-      .replace('#include <common>', '#include <common>\n' + PARS_F)
+      .replace('#include <common>', '#include <common>\n' + PARS_F + (lod ? 'varying vec3 vEmiCol;\n' : ''))
       .replace('#include <color_fragment>', COLOR)
-      .replace('#include <emissivemap_fragment>', EMISIVO)
+      .replace('#include <emissivemap_fragment>', EMISIVO(lod))
       .replace('#include <lights_fragment_maps>', TINTE)
       .replace('#include <aomap_fragment>', OCLUSION);
   };
-  m.customProgramCacheKey = () => (lod ? `deriva-reptador-lod-2-${op.testigo ?? -1}` : 'deriva-reptador-2');
+  m.customProgramCacheKey = () => (lod ? 'deriva-dron-fundido-3' : 'deriva-dron-3');
   return m;
 }
