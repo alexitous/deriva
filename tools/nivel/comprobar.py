@@ -36,7 +36,7 @@ print('GLB versión', ver)
 mats_glb = [m['name'] for m in g.get('materials', [])]
 claves = set(datos['materiales'])
 ok(set(mats_glb) == claves and len(mats_glb) == len(claves), f'materiales del GLB = claves de materiales ({len(mats_glb)})')
-ok(len(claves) < 15, f'menos de 15 materiales ({len(claves)})')
+ok(len(claves) <= 20, f'como mucho 20 materiales ({len(claves)})')
 ok(not g.get('images'), 'GLB sin imágenes incrustadas')
 tris = 0
 por_material = {}
@@ -45,13 +45,14 @@ for mesh in g['meshes']:
         at = p['attributes']
         nombre = mats_glb[p['material']] if 'material' in p else None
         por_material[nombre] = por_material.get(nombre, 0) + 1
-        ok('TEXCOORD_0' in at and 'TEXCOORD_1' in at and 'NORMAL' in at, f'{mesh["name"]}: NORMAL, TEXCOORD_0 y TEXCOORD_1')
+        ok('TEXCOORD_0' in at and 'TEXCOORD_1' in at and 'NORMAL' in at and 'COLOR_0' in at,
+           f'{mesh["name"]}: NORMAL, TEXCOORD_0, TEXCOORD_1 y COLOR_0')
         if 'indices' in p:
             tris += g['accessors'][p['indices']]['count'] // 3
         else:
             tris += g['accessors'][at['POSITION']]['count'] // 3
 ok(all(v == 1 for v in por_material.values()) and None not in por_material, 'una malla (primitiva) por material')
-ok(tris < 60000, f'triángulos {tris} < 60000')
+ok(tris <= 80000, f'triángulos {tris} <= 80000')
 
 # --- archivos
 for n, m in datos['materiales'].items():
@@ -66,12 +67,38 @@ lm = os.path.join(PUB, datos['lightmap']['archivo'])
 ok(os.path.exists(lm), 'existe el lightmap')
 if os.path.exists(lm):
     im = Image.open(lm)
-    ok(im.size[0] == im.size[1] and im.size[0] in (1024, 2048), f'lightmap {im.size}')
+    ok(im.size[0] == im.size[1] and im.size[0] in (1024, 2048, 4096), f'lightmap {im.size}')
+    for clave in ('averiada',):
+        r = os.path.join(PUB, datos['lightmap'].get(clave, ''))
+        ok(os.path.isfile(r) and Image.open(r).size == im.size, f'lightmap.{clave} del mismo tamaño')
+    sr = os.path.join(PUB, datos.get('suciedad', {}).get('archivo', ''))
+    ok(os.path.isfile(sr) and Image.open(sr).size == im.size, 'suciedad.webp del tamaño del lightmap')
 ok(datos['lightmap'].get('k', 0) > 0, f'k del lightmap = {datos["lightmap"].get("k")}')
-ok(len(datos['sondas']) >= 2, 'al menos dos sondas')
+ok(datos['lightmap'].get('kAveriada', 0) > 0, f'kAveriada = {datos["lightmap"].get("kAveriada")}')
+ok(len(datos['sondas']) >= 4, 'cuatro sondas')
+
+
+def leer_hdr(ruta):
+    b = open(ruta, 'rb').read(200)
+    if not b.startswith(b'#?RADIANCE') and not b.startswith(b'#?RGBE'):
+        return None
+    for linea in b.split(b'\n'):
+        if linea.startswith(b'-Y'):
+            p = linea.split()
+            return int(p[3]), int(p[1])
+    return None
+
+
 for s in datos['sondas']:
     ruta = os.path.join(PUB, s['archivo'])
     ok(os.path.exists(ruta) and Image.open(ruta).size == (1024, 512), f'{s["archivo"]} 1024 × 512')
+    ok('hdr' in s and os.path.isfile(os.path.join(PUB, s['hdr'])) and leer_hdr(os.path.join(PUB, s['hdr'])) == (1024, 512),
+       f'{s.get("hdr")} Radiance 1024 × 512')
+    c = s.get('caja')
+    ok(c is not None and all(c['min'][i] <= s['pos'][i] <= c['max'][i] for i in range(3)), f'caja de {s["archivo"]} contiene la sonda')
+av = [l for l in datos['luces'] if l.get('averiada')]
+ok(len(av) == 1, 'una luz averiada')
+ok(all(l.get('potencia', 0) > 0 and len(l.get('tamano', [])) == 2 for l in datos['luces']), 'luces con potencia y tamano')
 total = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(PUB) for f in fs)
 ok(total < 12 * 1024 * 1024, f'public/nivel ocupa {total / 1024 / 1024:.2f} MB < 12 MB')
 
@@ -111,6 +138,25 @@ fuera += [(x / 4, 1.0, -15.2) for x in range(-5, 6)]
 dentro = lambda q: any(all(c['min'][i] <= q[i] <= c['max'][i] for i in range(3)) for c in cols)
 abiertos = [q for q in fuera if not dentro(q)]
 ok(not abiertos, f'recinto cerrado ({len(fuera)} puntos)' + (f' abiertos: {abiertos[:5]}' if abiertos else ''))
+# recorridos y puntos que usa tools/shot.mjs (cápsula de 0,35 m): deben quedar libres
+def libre(x, z, y0=0.05, y1=1.8, r=R, rz=None):
+    rz = r if rz is None else rz
+    return not any(solapa(c, (x - r, y0, z - rz), (x + r, y1, z + rz)) for c in cols)
+
+
+bloq = []
+tramos = [((0, z / 10) for z in range(-145, 25, 2)),            # eje x = 0: inicio -> fondo del pasillo y -> sur
+          ((x / 10, 1.9) for x in range(-36, 15, 2)),            # oeste desde el inicio, y a la derecha
+          ((x / 10, -8.0) for x in range(0, 9))]                 # pasillo z = -8 hacia la pared derecha
+for t in tramos:
+    bloq += [(x, z) for x, z in t if not libre(x, z)]
+for x, y, z in ((2.6, 0, 2.4), (0.3, 0, -3.6), (-0.6, 0, -6.0), (0, 0, -11)):    # cámaras de las capturas
+    if not libre(x, z):
+        bloq.append((x, z))
+ok(not bloq, 'recorridos de tools/shot.mjs libres' + (f' (bloqueados: {bloq[:6]})' if bloq else ''))
+# pasos de 2 m para drones de 1,5 m: el paso al pasillo y el pasillo entero (a 1-2 m de altura)
+estrechos = [z / 10 for z in range(-144, -28, 2) if not any(libre(x / 100, z / 10, 0.6, 2.0, 1.0, 0.05) for x in range(-30, 31, 5))]
+ok(not estrechos, 'pasillo con 2 m libres de lado a lado a 0,6-2 m de altura' + (f' (estrecho en z: {estrechos[:6]})' if estrechos else ''))
 for l in datos['luces']:
     ok(l['tipo'] in ('techo', 'emergencia') and len(l['pos']) == 3 and len(l['color']) == 3, f'luz {l["tipo"]} {l["pos"]}')
 

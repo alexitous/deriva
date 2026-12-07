@@ -14,28 +14,20 @@
  },
  "pared_panel": {
   "id": "rusty_metal_sheet",
-  "nombre": "Rusty Metal Sheet",
+  "nombre": "Rusty Metal Sheet (base) + detalle propio de atlas.py",
   "autores": [
    "Amal Kumar"
-  ],
-  "tamano_mm": [
-   1999.9996423721313,
-   1999.9996423721313
   ],
   "url": "https://polyhaven.com/a/rusty_metal_sheet",
   "licencia": "CC0"
  },
  "pared_baja": {
-  "id": "painted_concrete_02",
-  "nombre": "Painted Concrete 02",
+  "id": "rusty_metal_sheet",
+  "nombre": "Rusty Metal Sheet (base) + detalle propio de atlas.py",
   "autores": [
-   "Rob Tuytel"
+   "Amal Kumar"
   ],
-  "tamano_mm": [
-   4000,
-   4000
-  ],
-  "url": "https://polyhaven.com/a/painted_concrete_02",
+  "url": "https://polyhaven.com/a/rusty_metal_sheet",
   "licencia": "CC0"
  },
  "estructura": {
@@ -173,7 +165,48 @@
  },
  "pantalla": {
   "id": null,
-  "nombre": "Interfaz de terminal (generada por texturas.py)",
+  "nombre": "Generada por atlas.py",
+  "licencia": "CC0 (propia)"
+ },
+ "aviso": {
+  "id": "rusty_painted_metal",
+  "nombre": "Rusty Painted Metal (base) + detalle propio de atlas.py",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "url": "https://polyhaven.com/a/rusty_painted_metal",
+  "licencia": "CC0"
+ },
+ "rotulos": {
+  "id": "rusty_metal_sheet",
+  "nombre": "Rusty Metal Sheet (base) + detalle propio de atlas.py",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "url": "https://polyhaven.com/a/rusty_metal_sheet",
+  "licencia": "CC0"
+ },
+ "metal_desnudo": {
+  "id": "rusty_metal_sheet",
+  "nombre": "Rusty Metal Sheet (base) + detalle propio de atlas.py",
+  "autores": [
+   "Amal Kumar"
+  ],
+  "url": "https://polyhaven.com/a/rusty_metal_sheet",
+  "licencia": "CC0"
+ },
+ "goma": {
+  "id": "rubberized_track",
+  "nombre": "Rubberized Track (base) + detalle propio de atlas.py",
+  "autores": [
+   "Charlotte Baglioni"
+  ],
+  "url": "https://polyhaven.com/a/rubberized_track",
+  "licencia": "CC0"
+ },
+ "tira_luz": {
+  "id": null,
+  "nombre": "Generada por atlas.py",
   "licencia": "CC0 (propia)"
  }
 }

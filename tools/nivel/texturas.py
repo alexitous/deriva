@@ -6,12 +6,16 @@ Uso (con el python3 del sistema, que trae Pillow con WebP):
 
 Descarga por la API pública (https://api.polyhaven.com) los mapas de 2K en JPG, los guarda en
 tools/nivel/.cache/ (no se versiona) y los recomprime a WebP: color a 1024 px y normales (convención
-OpenGL, verde hacia arriba, la que usa three.js) a 512 px. También escribe tools/nivel/.cache/medias.json
-con el color medio lineal de cada textura, que generar.py usa como albedo en el bake del lightmap.
+OpenGL, verde hacia arriba, la que usa three.js) a 512 px. Los materiales de COMPUESTAS (atlas de paneles,
+rótulos, franjas, metal, goma, tira de luz, pantallas) se dibujan en atlas.py sobre una foto base.
+
+    python3 tools/nivel/texturas.py rotulos aviso    # rehace solo esos materiales
 """
 import json, os, sys, time, urllib.request
 import random
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageStat
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import atlas  # noqa: E402
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RAIZ = os.path.abspath(os.path.join(AQUI, '..', '..'))
@@ -24,10 +28,9 @@ UA = {'User-Agent': 'deriva-nivel/1.0'}
 # se dibuja aquí (interfaz de terminal), y por eso no tiene id.
 ELEGIDAS = {
     'suelo_metal': ('metal_plate', (1.0, 1.0, 1.0), 0.35),
-    'pared_panel': ('rusty_metal_sheet', (0.98, 1.0, 1.03), 0.25),
-    'pared_baja': ('painted_concrete_02', (0.62, 0.66, 0.72), 0.8),
+
     'estructura': ('green_metal_rust', (1.0, 1.0, 1.0), 0.12),
-    'techo': ('painted_metal_shutter', (0.9, 0.9, 0.9), 1.0),
+    'techo': ('painted_metal_shutter', (1.0, 1.0, 1.0), 0.8),
     'conducto': ('corrugated_iron_02', (1.0, 1.0, 1.0), 0.6),
     'tuberia': ('rusty_painted_metal', (1.0, 1.0, 1.0), 0.75),
     'puerta': ('blue_metal_plate', (1.0, 1.0, 1.0), 0.8),
@@ -36,7 +39,17 @@ ELEGIDAS = {
     'luz_techo': ('weathered_pvc_tank', (1.0, 1.0, 1.0), 0.0),
     'luz_tenue': ('weathered_pvc_tank', (1.0, 1.0, 1.0), 0.0),
     'luz_emergencia': ('weathered_pvc_tank', (1.0, 0.22, 0.16), 0.0),
-    'pantalla': (None, None, None),
+}
+# materiales compuestos en atlas.py: material -> (foto base de Poly Haven o None, función)
+COMPUESTAS = {
+    'pared_panel': ('rusty_metal_sheet', lambda c, n: atlas.atlas_paneles(c, n, False, 31)),
+    'pared_baja': ('rusty_metal_sheet', lambda c, n: atlas.atlas_paneles(c, n, True, 57)),
+    'aviso': ('rusty_painted_metal', lambda c, n: atlas.textura_aviso(c)),
+    'rotulos': ('rusty_metal_sheet', lambda c, n: atlas.textura_rotulos(c)),
+    'metal_desnudo': ('rusty_metal_sheet', lambda c, n: atlas.textura_metal(c)),
+    'goma': ('rubberized_track', lambda c, n: atlas.textura_goma(c)),
+    'tira_luz': (None, lambda c, n: atlas.textura_tira()),
+    'pantalla': (None, lambda c, n: atlas.textura_pantallas()),
 }
 
 CANDIDATAS = [
@@ -107,62 +120,28 @@ def hoja(ids):
     print('escrita', destino)
 
 
-def _lineal(c):
-    c = c / 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-def pantalla():
-    """Textura de pantalla de terminal: fondo verde azulado oscuro, líneas de texto, una gráfica y
-    líneas de barrido. Toda la imagen vale para la pantalla grande; el cuarto inferior derecho
-    (u 0.55-0.95, v 0.05-0.5) se usa en los cuadros pequeños."""
-    rnd = random.Random(3)
-    S = 1024
-    im = Image.new('RGB', (S, S), (6, 22, 26))
-    d = ImageDraw.Draw(im)
-    fg, dim, warn = (90, 230, 210), (40, 120, 115), (240, 90, 60)
-    d.rectangle((24, 24, S - 24, S - 24), outline=dim, width=4)
-    d.rectangle((24, 24, S - 24, 110), fill=(14, 52, 56))
-    d.text((48, 48), 'KEPLER-9  //  SUMINISTROS', fill=fg)
-    y = 150
-    for i in range(14):                       # líneas de "texto" como bloques
-        x = 48
-        while x < 520:
-            w = rnd.randint(18, 90)
-            d.rectangle((x, y, x + w, y + 14), fill=fg if rnd.random() < 0.8 else warn)
-            x += w + rnd.randint(10, 22)
-        y += 34
-    # gráfica
-    d.rectangle((560, 150, S - 48, 520), outline=dim, width=3)
-    pts = [(560 + i * 8, 420 - int(120 * abs(((i * 37) % 23) / 23 - 0.5) + 40 * (i % 3))) for i in range((S - 48 - 560) // 8)]
-    d.line(pts, fill=fg, width=3)
-    # botones
-    for k in range(4):
-        x0 = 48 + k * 240
-        d.rectangle((x0, 640, x0 + 210, 760), outline=fg, width=4)
-        d.rectangle((x0 + 20, 690, x0 + 150, 706), fill=fg)
-    # cuadro pequeño (abajo a la derecha): estado de la puerta, en rojo
-    d.rectangle((563, 520, 973, 973), fill=(40, 6, 6))
-    d.rectangle((600, 560, 936, 640), fill=warn)
-    for k in range(5):
-        d.rectangle((600, 680 + k * 52, 600 + rnd.randint(120, 330), 700 + k * 52), fill=(200, 60, 40))
-    im = im.filter(ImageFilter.GaussianBlur(1.2))
-    a = Image.new('L', (1, 4))
-    a.putdata([255, 255, 200, 200])
-    lineas = a.resize((S, S // 2)).resize((S, S), Image.NEAREST)
-    im = Image.composite(im, Image.new('RGB', (S, S), (0, 0, 0)), lineas)
-    n = Image.new('RGB', (512, 512), (128, 128, 255))
-    return im, n
-
-
-def generar():
+def generar(solo=None):
+    """Escribe public/nivel/tex/. solo: lista de materiales a rehacer (por defecto, todos)."""
     os.makedirs(SALIDA, exist_ok=True)
-    medias, creditos = {}, {}
-    for mat, (ident, tinte, sat) in ELEGIDAS.items():
-        if ident is None:
-            c, n = pantalla()
-            creditos[mat] = dict(id=None, nombre='Interfaz de terminal (generada por texturas.py)', licencia='CC0 (propia)')
+    ruta_cred = os.path.join(AQUI, 'creditos_texturas.json')
+    creditos = json.load(open(ruta_cred)) if os.path.exists(ruta_cred) else {}
+    for mat in list(ELEGIDAS) + list(COMPUESTAS):
+        if solo and mat not in solo:
+            continue
+        if mat in COMPUESTAS:
+            ident, fn = COMPUESTAS[mat]
+            if ident:
+                col, nor, info = mapas(ident)
+                c, n = fn(Image.open(col).convert('RGB').resize((1024, 1024), Image.LANCZOS),
+                          Image.open(nor).convert('RGB') if nor else Image.new('RGB', (512, 512), (128, 128, 255)))
+                creditos[mat] = dict(id=ident, nombre=f'{info.get("name")} (base) + detalle propio de atlas.py',
+                                     autores=list(info.get('authors', {}).keys()), url='https://polyhaven.com/a/' + ident,
+                                     licencia='CC0')
+            else:
+                c, n = fn(None, None)
+                creditos[mat] = dict(id=None, nombre='Generada por atlas.py', licencia='CC0 (propia)')
         else:
+            ident, tinte, sat = ELEGIDAS[mat]
             col, nor, info = mapas(ident)
             c = Image.open(col).convert('RGB').resize((1024, 1024), Image.LANCZOS)
             if sat != 1.0:
@@ -172,13 +151,12 @@ def generar():
             n = Image.open(nor).convert('RGB').resize((512, 512), Image.LANCZOS)
             creditos[mat] = dict(id=ident, nombre=info.get('name'), autores=list(info.get('authors', {}).keys()),
                                  tamano_mm=info.get('dimensions'), url='https://polyhaven.com/a/' + ident, licencia='CC0')
-        c.save(os.path.join(SALIDA, f'{mat}_col.webp'), quality=82, method=6)
+        c.save(os.path.join(SALIDA, f'{mat}_col.webp'), quality=84, method=6)
         n.save(os.path.join(SALIDA, f'{mat}_nor.webp'), quality=88, method=6)
-        m = ImageStat.Stat(c.resize((64, 64), Image.BOX)).mean
-        medias[mat] = [round(_lineal(v), 4) for v in m]
-        print('textura', mat, '<-', ident, medias[mat], flush=True)
-    json.dump(dict(medias=medias, creditos=creditos), open(os.path.join(CACHE, 'medias.json'), 'w'), indent=1)
-    json.dump(creditos, open(os.path.join(AQUI, 'creditos_texturas.json'), 'w'), indent=1, ensure_ascii=False)
+        print('textura', mat, flush=True)
+    for viejo in [k for k in creditos if k not in ELEGIDAS and k not in COMPUESTAS]:
+        del creditos[viejo]
+    json.dump(creditos, open(ruta_cred, 'w'), indent=1, ensure_ascii=False)
 
 
 if __name__ == '__main__':
@@ -186,4 +164,4 @@ if __name__ == '__main__':
     if len(sys.argv) > 1 and sys.argv[1] == 'hoja':
         hoja(sys.argv[2:] or CANDIDATAS)
     else:
-        generar()
+        generar(sys.argv[1:] or None)
