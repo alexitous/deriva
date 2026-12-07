@@ -151,7 +151,7 @@ Se actualiza al cerrar cada tarea.
 - H1.5 — hecha y fusionada: partida jugable con HUD, disparo y drones provisionales (publicada)
 - H1.2b — hecha y fusionada: fusil en primera persona (publicada). Pendiente: pantalla de munición mirando al jugador, manos, modelos de pistola y escopeta
 - H1.4a — hecha y fusionada: modelo del reptador KM-07 (17.124 triángulos, 23 partes)
-- H1.4b (reptador instanciado y animado en el juego, Opus) — en curso
+- H1.4b — hecha y fusionada: reptador real, instanciado y animado (publicada). Pendiente: LOD (15 drones ≈ 276.000-315.000 triángulos), la luz roja es la cuarta luz dinámica, radio de simulación 0,40 m
 - H0.8 (render con los datos nuevos del nivel, Opus) — en curso
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
