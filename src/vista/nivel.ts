@@ -3,10 +3,25 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { DatosNivel } from '../nivel/tipos';
 import type { NivelCalidad } from './calidad';
-import { cargarSondas, type Sonda } from './sondas';
+import { cargarSondas, TAM_CUBO, type Sonda } from './sondas';
+import type { Caja } from './geometria';
+
 import {
-  crearMaterial, crearUniformes, fijarVariante, parchear, varianteDeCalidad, MAX_SONDAS, type UniformesNivel,
+  crearMaterial, crearMaterialBarato, crearUniformes, crearUniformesBarato, fijarVariante, lecturasBarato, lecturasEstandar,
+  lodMaximoAtlas, parchear, varianteDeCalidad, MAX_SONDAS, type UniformesBarato, type UniformesMaterial, type UniformesNivel,
+  type VarianteNivel,
 } from './materiales';
+
+/** Distancia con signo de un punto a una caja (negativa dentro). */
+export function distCaja(p: readonly number[], c: Caja): number {
+  let fuera = 0, dentro = -Infinity;
+  for (let k = 0; k < 3; k++) {
+    const q = Math.abs(p[k] - (c.min[k] + c.max[k]) / 2) - (c.max[k] - c.min[k]) / 2;
+    fuera += Math.max(q, 0) ** 2;
+    dentro = Math.max(dentro, q);
+  }
+  return Math.sqrt(fuera) + Math.min(dentro, 0);
+}
 
 export interface InfoMaterial {
   nombre: string;
@@ -38,8 +53,8 @@ export interface EstadoNivel {
   sondasSombreador: number;
   /** Programas distintos entre los materiales del nivel (debe ser 1). */
   programas: number;
-  /** Variante del sombreador vigente. */
-  variante: { paralaje: boolean; sucReflejos: boolean };
+  /** Variante del sombreador vigente (`sombreador`: el de alto, o el barato de medio o bajo). */
+  variante: VarianteNivel & { sombreador: NivelCalidad };
   /** Lecturas de textura por píxel del material del nivel: [típicas, peor caso]. */
   lecturas: [number, number];
   /** Texturas de imagen cargadas (color, normales y lightmap; la suciedad y la averiada aparte). */
@@ -51,14 +66,20 @@ export interface EstadoNivel {
 export const ESTADO_VACIO: EstadoNivel = {
   cargado: false, mallas: 0, triangulos: 0, materiales: [], sinMaterial: [], lightmap: false, lightmapAveriada: false,
   suciedad: false, sondas: 0, sondasHdr: 0, bytesSondas: 0, sondasSombreador: 0, programas: 0,
-  variante: { paralaje: false, sucReflejos: false }, lecturas: [0, 0], texturas: 0, fallidas: [],
+  variante: { paralaje: false, sucReflejos: false, sombreador: 'alto' }, lecturas: [0, 0], texturas: 0, fallidas: [],
 };
 
 export interface NivelCargado {
   grupo: THREE.Group;
   mallas: THREE.Mesh[];
+  /** Materiales estándar (los de calidad alta), por nombre. */
   materiales: Map<string, THREE.MeshStandardMaterial>;
+  /** Materiales baratos de calidad media y baja, por nombre. */
+  baratos: Record<'medio' | 'bajo', Map<string, THREE.ShaderMaterial>>;
   uniformes: UniformesNivel;
+  uniformesBarato: UniformesBarato;
+  /** Sombreador vigente. */
+  sombreador: NivelCalidad;
   sondas: Sonda[];
   estado: EstadoNivel;
   /** Índice en `datos.luces` de la luminaria averiada (-1 si no hay). */
@@ -113,18 +134,102 @@ export function empaquetarSucAv(
   return out;
 }
 
-/** Lecturas de textura por píxel del material del nivel: [típicas (una sonda), peor caso]. */
-export function lecturasPorPixel(numSondas: number): [number, number] {
-  const fijas = 4; // color, normales, lightmap, suciedad + averiada
-  const sondas = Math.min(Math.max(numSondas, 0), MAX_SONDAS);
-  return [fijas + Math.min(1, sondas), fijas + sondas];
+/**
+ * Lecturas de textura por píxel del material del nivel: [típicas, peor caso]. En alto, cada sonda
+ * PMREM son dos lecturas (dos niveles del atlas) y se leen las que pesan (una o, en las
+ * transiciones, hasta cuatro); en medio y bajo, cubos con mipmaps (una lectura cada uno).
+ */
+export function lecturasPorPixel(numSondas: number, sombreador: NivelCalidad = 'alto', v?: VarianteNivel): [number, number] {
+  if (sombreador !== 'alto') { const l = lecturasBarato(sombreador === 'medio'); return [l, l]; }
+  return lecturasEstandar(numSondas, v);
 }
 
-/** Cambia la variante del sombreador de todos los materiales del nivel según la calidad. */
-export function calidadNivel(n: NivelCargado, nivel: NivelCalidad): void {
-  const v = varianteDeCalidad(nivel);
+/**
+ * Cambia el sombreador de todas las mallas del nivel según la calidad: el estándar (con la
+ * variante `v`, para el diagnóstico) en alto, el barato en medio y bajo.
+ */
+export function calidadNivel(n: NivelCargado, nivel: NivelCalidad, v: VarianteNivel = varianteDeCalidad(nivel)): void {
   for (const m of n.materiales.values()) fijarVariante(m, n.sondas.length, v);
-  n.estado.variante = v;
+  for (const malla of n.mallas) {
+    const std = malla.userData.std as THREE.MeshStandardMaterial | undefined;
+    if (!std) continue;
+    malla.material = nivel === 'alto' ? std : n.baratos[nivel].get(std.name) ?? std;
+  }
+  n.sombreador = nivel;
+  n.estado.variante = { ...v, sombreador: nivel };
+  n.estado.lecturas = lecturasPorPixel(n.sondas.length, nivel, v);
+  n.estado.programas = contarProgramas(n);
+}
+
+/**
+ * Sondas del sombreador barato según la posición de la cámara: A = la de la zona en la que está
+ * (o la más cercana), B = la siguiente más cercana (solo se lee en medio). Se hace en CPU una vez
+ * por fotograma y solo se tocan los uniformes cuando cambia la elección. Devuelve [A, B].
+ */
+export function elegirSondasBarato(n: NivelCargado, pos: THREE.Vector3, previa: [number, number] = [-1, -1]): [number, number] {
+  const s = n.sondas;
+  if (!s.length) return previa;
+  let a = 0, b = -1, da = Infinity, db = Infinity;
+  const p: [number, number, number] = [pos.x, pos.y, pos.z];
+  for (let i = 0; i < s.length; i++) {
+    const d = distCaja(p, s[i].caja);
+    if (d < da) { b = a; db = da; a = i; da = d; } else if (d < db) { b = i; db = d; }
+  }
+  if (b < 0) b = a;
+  if (a === previa[0] && b === previa[1]) return previa;
+  const u = n.uniformesBarato;
+  const poner = (i: number, env: { value: THREE.Texture | null }, pos: THREE.Vector3, neg: THREE.Vector3, alt: THREE.Vector2, min: THREE.Vector3, max: THREE.Vector3, sp: THREE.Vector3) => {
+    const z = s[i];
+    sp.set(...z.pos);
+    env.value = z.cuboMip;
+    pos.set(z.cubo[0], z.cubo[2], z.cubo[4]);
+    neg.set(z.cubo[1], z.cubo[3], z.cubo[5]);
+    alt.set(z.paralaje.max[1], z.pos[1]);
+    min.set(...z.paralaje.min);
+    max.set(...z.paralaje.max);
+  };
+  poner(a, u.uEnvA, u.uIrrPosA.value, u.uIrrNegA.value, u.uAlturaA.value, u.uCajaMinA.value, u.uCajaMaxA.value, u.uSondaPosA.value);
+  poner(b, u.uEnvB, u.uIrrPosB.value, u.uIrrNegB.value, u.uAlturaB.value, u.uCajaMinB.value, u.uCajaMaxB.value, u.uSondaPosB.value);
+  return [a, b];
+}
+
+/** Programas distintos entre los materiales que llevan ahora las mallas del nivel. */
+function contarProgramas(n: NivelCargado): number {
+  const claves = new Set<string>();
+  for (const m of n.mallas) {
+    const mat = m.material as THREE.Material;
+    claves.add(mat.type + JSON.stringify(mat.defines ?? {}) + mat.customProgramCacheKey());
+  }
+  return claves.size;
+}
+
+/**
+ * Mipmaps de un atlas cortados en el último nivel que no sangra entre celdas (`lodMaximoAtlas`).
+ * three reserva el almacenamiento con tantos niveles como haya aquí (`texStorage2D`), así que la
+ * textura queda completa y la GPU nunca baja más: `texture()` normal sirve, sin `textureGrad`.
+ */
+export function nivelesAtlas(tamano: number): number {
+  return Math.floor(lodMaximoAtlas(tamano)) + 1;
+}
+
+function mipsAtlas(img: CanvasImageSource & { width: number; height: number }): (CanvasImageSource)[] {
+  const niveles = nivelesAtlas(img.width);
+  const mips: CanvasImageSource[] = [img];
+  let w = img.width, h = img.height, previo: CanvasImageSource = img;
+  for (let i = 1; i < niveles && w > 1 && h > 1; i++) {
+    w = Math.max(1, w >> 1);
+    h = Math.max(1, h >> 1);
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d')!;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(previo, 0, 0, w, h);
+    mips.push(c);
+    previo = c;
+  }
+  return mips;
 }
 
 /** La luminaria marcada `averiada: true` en el JSON; si ninguna lo está, la que elige `elegirParpadeo`. */
@@ -175,7 +280,12 @@ export async function cargarNivel(
     if (repetir && !atlas) t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.anisotropy = atlas ? Math.min(4, aniso) : aniso;
     pendientes.push(cargador.loadAsync(url).then(
-      (img) => { t.image = img.image; t.needsUpdate = true; texturas++; terminar(url, true); },
+      (img) => {
+        t.image = img.image;
+        // atlas: cadena de mipmaps cortada (ver `mipsAtlas`)
+        if (atlas && img.image) t.mipmaps = mipsAtlas(img.image as HTMLImageElement) as unknown as typeof t.mipmaps;
+        t.needsUpdate = true; texturas++; terminar(url, true);
+      },
       () => { terminar(url, false); },
     ));
     cache.set(url, t);
@@ -241,11 +351,22 @@ export async function cargarNivel(
   const variante = varianteDeCalidad(calidad);
 
   const materiales = new Map<string, THREE.MeshStandardMaterial>();
+  const propiosDe = new Map<string, UniformesMaterial>();
   const tex = { cargar: (ruta: string, srgb: boolean, atlas: boolean) => cargarTexAsync(ruta, srgb, atlas) };
   for (const [nombre, m] of Object.entries(datos.materiales ?? {})) {
     const { mat, propios } = crearMaterial(nombre, m, tex, lightmap, sondas[0]?.mapa ?? null);
     parchear(mat, uniformes, propios, sondas.length, variante);
     materiales.set(nombre, mat);
+    propiosDe.set(nombre, propios);
+  }
+  // Sombreador barato (medio y bajo): mismas texturas y parámetros, otro programa.
+  const uniformesBarato = crearUniformesBarato();
+  uniformesBarato.uMipMax.value = Math.log2(TAM_CUBO);
+  const baratos = { medio: new Map<string, THREE.ShaderMaterial>(), bajo: new Map<string, THREE.ShaderMaterial>() };
+  for (const [nombre, mat] of materiales) {
+    for (const k of ['medio', 'bajo'] as const) {
+      baratos[k].set(nombre, crearMaterialBarato(mat, propiosDe.get(nombre)!, uniformes, uniformesBarato, k === 'medio'));
+    }
   }
   await Promise.all(pendientes);
 
@@ -263,6 +384,7 @@ export async function cargarNivel(
     if (!mat) sinMaterial.push(`${m.name}:${nombre}`);
     (m.material as THREE.Material).dispose();
     m.material = mat ?? new THREE.MeshStandardMaterial({ color: 0xff00ff });
+    if (mat) m.userData.std = mat;
     if (!m.geometry.getAttribute('uv1')) sinMaterial.push(`${m.name}: sin UV1`);
     m.castShadow = true;
     m.receiveShadow = true;
@@ -298,11 +420,13 @@ export async function cargarNivel(
     bytesSondas: sondas.reduce((a, x) => a + x.bytes, 0),
     sondasSombreador: Math.min(sondas.length, MAX_SONDAS),
     programas: new Set([...materiales.values()].map((m) => m.customProgramCacheKey())).size,
-    variante,
+    variante: { ...variante, sombreador: 'alto' },
     lecturas: lecturasPorPixel(sondas.length),
     texturas,
     fallidas,
   };
   progreso(1, 'listo');
-  return { grupo, mallas, materiales, uniformes, sondas, estado, indiceParpadeo };
+  const n: NivelCargado = { grupo, mallas, materiales, baratos, uniformes, uniformesBarato, sombreador: 'alto', sondas, estado, indiceParpadeo };
+  calidadNivel(n, calidad);
+  return n;
 }

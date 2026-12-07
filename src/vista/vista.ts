@@ -1,9 +1,15 @@
 import * as THREE from 'three';
 import type { DatosNivel, Vec3 } from '../nivel/tipos';
 import { Atmosfera } from './atmosfera';
-import { ControlCalidad, type AjustesCalidad, type NivelCalidad } from './calidad';
+import {
+  calidadInicial, ControlCalidad, leerGuardada, leerModo, nivelDeIndice, type AjustesCalidad, type ModoCalidad, type NivelCalidad,
+} from './calidad';
 import { Baliza, Linterna } from './luces';
-import { calidadNivel, cargarNivel, ESTADO_VACIO, type EstadoNivel, type NivelCargado, type Progreso } from './nivel';
+import type { VarianteNivel } from './materiales';
+import {
+  calidadNivel, cargarNivel, elegirSondasBarato, ESTADO_VACIO, type EstadoNivel, type NivelCargado, type Progreso,
+} from './nivel';
+import { instalarSelectorCalidad } from '../interfaz/calidad';
 import { factorAveriada } from './parpadeo';
 import { Post } from './post';
 
@@ -33,7 +39,36 @@ export interface PasadaSuperpuesta {
   camara: THREE.Camera;
 }
 
+/** Milisegundos de CPU de cada bloque del último `render` (para buscar el trabajo por fotograma). */
+export interface TiemposRender {
+  /** Funciones de `alDibujar` (arma, drones, efectos). */
+  externos: number;
+  /** Uniformes del nivel, sondas, linterna, baliza y atmósfera. */
+  nivel: number;
+  /** `renderer.render` de la escena principal (incluye sombras). */
+  escena: number;
+  /** Pasada superpuesta (arma). */
+  arma: number;
+  /** Bloom y pasada final. */
+  post: number;
+}
+
+/** Ajustes forzados por el diagnóstico (`?diag`) por encima del escalón vigente. */
+export interface ForzadoDiag {
+  variante?: Partial<VarianteNivel>;
+  sombreador?: NivelCalidad;
+  post?: boolean;
+  msaa?: number;
+  bloom?: boolean;
+  atmosfera?: boolean;
+  /** Multiplica la escala del escalón. */
+  escala?: number;
+}
+
+const CLAVE_GUARDADA = 'deriva.calidad';
+
 export interface OpcionesVista {
+  /** Nivel inicial. Solo se respeta con `fija` o si la URL trae `?calidad=`; si no, se elige solo. */
   calidad?: NivelCalidad;
   /** Campo de visión horizontal en grados (en vertical se limita a 75°). */
   fovH?: number;
@@ -47,10 +82,20 @@ export class Vista {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly escena = new THREE.Scene();
   private readonly camara = new THREE.PerspectiveCamera(60, 1, 0.05, 60);
-  private readonly post = new Post();
+  private readonly post: Post;
   private readonly control: ControlCalidad;
   private readonly fovH: number;
-  private readonly fija: boolean;
+  /** Sin calidad adaptativa (capturas y diagnóstico). */
+  fija: boolean;
+  /** Modo elegido: automático o un nivel fijo (el control solo se mueve dentro de ese nivel). */
+  private modo: ModoCalidad = 'auto';
+  /** Guardar en localStorage los cambios (no con `?capture` ni con `?calidad=`). */
+  private guardar = false;
+  private forzado: ForzadoDiag = {};
+  private sondasBarato: [number, number] = [-1, -1];
+  private piloto: { std: THREE.MeshStandardMaterial; barato: THREE.Color[]; base: THREE.Color } | null = null;
+  /** Tiempos del último `render`. */
+  readonly tiempos: TiemposRender = { externos: 0, nivel: 0, escena: 0, arma: 0, post: 0 };
   private readonly linternaLuz: Linterna;
   private baliza: Baliza | null = null;
   private atmosfera: Atmosfera | null = null;
@@ -79,10 +124,72 @@ export class Vista {
     this.camara.rotation.order = 'YXZ';
     this.fovH = op.fovH ?? 90;
     this.fija = !!op.fija;
+    this.post = new Post(this.renderer.getContext() as WebGL2RenderingContext);
     this.control = new ControlCalidad(op.calidad ?? 'alto');
+    if (!this.fija) this.calidadDeArranque();
     this.linternaLuz = new Linterna(this.escena);
     this.aplicarCalidad();
     addEventListener('resize', () => this.redimensionar());
+    if (typeof document !== 'undefined') instalarSelectorCalidad(this);
+  }
+
+  /** GPU (`UNMASKED_RENDERER_WEBGL`) o '' si el navegador no la dice. */
+  get gpu(): string {
+    const gl = this.renderer.getContext();
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    return ext ? String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)) : '';
+  }
+
+  /**
+   * Calidad al arrancar sin `?capture`: la de la URL (`?calidad=alto|medio|bajo|auto`, sin guardar);
+   * si no, la guardada (modo y último escalón del automático); si no hay nada, la que toca al
+   * dispositivo (táctil o GPU modesta → bajo).
+   */
+  private calidadDeArranque(): void {
+    const url = leerModo(new URLSearchParams(location.search).get('calidad'));
+    let guardada = null;
+    try { guardada = leerGuardada(localStorage.getItem(CLAVE_GUARDADA)); } catch { /* sin almacenamiento */ }
+    this.guardar = !url;
+    const modo = url ?? guardada?.modo ?? 'auto';
+    this.modo = modo;
+    if (modo !== 'auto') { this.control.fijar(modo, true); return; }
+    if (!url && guardada?.indice !== undefined) { this.control.irA(guardada.indice); return; }
+    const mem = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+    this.control.fijar(calidadInicial({ tactil: matchMedia('(pointer: coarse)').matches, gpu: this.gpu, memoria: mem }));
+  }
+
+  private guardarCalidad(): void {
+    if (!this.guardar) return;
+    try {
+      localStorage.setItem(CLAVE_GUARDADA, JSON.stringify(this.modo === 'auto' ? { modo: 'auto', indice: this.control.indice } : { modo: this.modo }));
+    } catch { /* sin almacenamiento */ }
+  }
+
+  /**
+   * Modo elegido en opciones: `auto` (empieza donde estaba y se adapta) o un nivel (fija el
+   * sombreador y los efectos; solo la resolución se adapta dentro del nivel). Se guarda.
+   */
+  modoCalidad(m?: ModoCalidad): ModoCalidad {
+    if (m && m !== this.modo) {
+      this.modo = m;
+      if (m === 'auto') this.control.irA(this.control.indice);
+      else this.control.fijar(m, true);
+      this.guardar = true;
+      this.guardarCalidad();
+      this.aplicarCalidad();
+    }
+    return this.modo;
+  }
+
+  /** Para el diagnóstico: fuerza ajustes por encima del escalón (`{}` = ninguno). */
+  forzar(f: ForzadoDiag): void {
+    this.forzado = { ...f };
+    this.aplicarCalidad();
+  }
+
+  /** Formato de los búferes del posprocesado. */
+  get formatoPost(): string {
+    return this.post.formato;
   }
 
   get gl(): THREE.WebGLRenderer {
@@ -104,12 +211,29 @@ export class Vista {
   }
 
   private aplicarCalidad(): void {
-    this.ajustes = this.control.ajustes;
-    const a = this.ajustes;
-    this.post.configurar({ bloom: a.bloom, efectos: a.efectos, msaa: a.msaa });
+    const f = this.forzado;
+    const base = this.control.ajustes;
+    const a: AjustesCalidad = {
+      ...base,
+      escala: base.escala * (f.escala ?? 1),
+      post: f.post ?? base.post,
+      msaa: f.msaa ?? base.msaa,
+      bloom: f.bloom ?? base.bloom,
+      atmosfera: f.atmosfera ?? base.atmosfera,
+      sombreador: f.sombreador ?? base.sombreador,
+    };
+    this.ajustes = a;
+    this.post.configurar({ bloom: a.bloom, bloomReducido: a.bloomReducido, efectos: a.efectos, msaa: a.msaa });
+    if (!a.post) this.post.liberar();
     this.linternaLuz.sombras(a.sombras);
+    this.baliza?.activar(a.baliza);
     this.atmosfera?.calidad(a.atmosfera);
-    if (this.nivel) calidadNivel(this.nivel, this.control.nivel);
+    if (this.nivel) {
+      const antes = this.nivel.sombreador;
+      calidadNivel(this.nivel, a.sombreador, { paralaje: true, sucReflejos: true, ...f.variante });
+      this.sondasBarato = [-1, -1];
+      if (antes !== a.sombreador) this.precompilar();
+    }
     this.redimensionar();
   }
 
@@ -125,6 +249,11 @@ export class Vista {
     return this.control.indice;
   }
 
+  /** Nivel del escalón vigente (sin lo forzado por el diagnóstico). */
+  get nivelEscalon(): NivelCalidad {
+    return nivelDeIndice(this.control.indice);
+  }
+
   linterna(on?: boolean): boolean {
     if (on !== undefined) this.linternaLuz.activar(on);
     return this.linternaLuz.activa;
@@ -133,7 +262,10 @@ export class Vista {
   /** Para la calidad adaptativa: registra la duración real de un fotograma. */
   cuadro(dt: number): void {
     if (this.fija) return;
-    if (this.control.cuadro(dt)) this.aplicarCalidad();
+    if (this.control.cuadro(dt)) {
+      this.aplicarCalidad();
+      this.guardarCalidad();
+    }
   }
 
   /** Carga GLB, texturas, lightmap y sondas. `base` es la carpeta de `public/nivel/`. */
@@ -146,6 +278,12 @@ export class Vista {
     this.escena.add(n.grupo);
     const emerg = datos.luces.find((l) => l.tipo === 'emergencia');
     this.baliza = emerg ? new Baliza(this.escena, emerg) : null;
+    const std = n.materiales.get('luz_emergencia') ?? null;
+    this.piloto = std ? {
+      std,
+      barato: (['medio', 'bajo'] as const).map((k) => (n.baratos[k].get('luz_emergencia')?.uniforms.uEmisivo.value as THREE.Color)).filter(Boolean),
+      base: std.emissive.clone(),
+    } : null;
     const volumenes = n.sondas.length ? n.sondas.map((s) => s.caja) : [datos.limites];
     this.atmosfera = new Atmosfera(datos, volumenes, n.uniformes);
     this.escena.add(this.atmosfera.grupo);
@@ -184,7 +322,7 @@ export class Vista {
   /** Dibuja la pasada superpuesta sobre lo ya dibujado, limpiando solo la profundidad. */
   private dibujarSuperpuesta(): void {
     const p = this.superpuesta, r = this.renderer;
-    if (!p) return;
+    if (!p) { this.ultima.llamadasArma = 0; this.ultima.triangulosArma = 0; return; }
     const c0 = r.info.render.calls, t0 = r.info.render.triangles;
     r.autoClear = false;
     r.clearDepth();
@@ -210,7 +348,10 @@ export class Vista {
       normalizacion: [() => u?.uRefNorm.value ?? 0, (v) => { if (u) u.uRefNorm.value = v; }],
       reflejos: [
         () => this.nivel?.materiales.values().next().value?.envMapIntensity ?? 0,
-        (v) => { for (const m of this.nivel?.materiales.values() ?? []) m.envMapIntensity = v; },
+        (v) => {
+          for (const m of this.nivel?.materiales.values() ?? []) m.envMapIntensity = v;
+          if (this.nivel) this.nivel.uniformesBarato.uReflejos.value = v;
+        },
       ],
       bloom: [() => fin.uBloom.value, (v) => { fin.uBloom.value = v; }],
       vineta: [() => fin.uVineta.value, (v) => { fin.uVineta.value = v; }],
@@ -239,48 +380,73 @@ export class Vista {
 
   /** `tiempo`: segundos de juego (anima las luces y el polvo; con `?capture` avanza con `lab.step`). */
   render(cam: CamaraDatos, tiempo = 0): void {
+    const t0 = performance.now();
     this.camara.position.set(...cam.pos);
     this.camara.rotation.set(cam.pitch, cam.yaw, cam.alabeo ?? 0);
     this.camara.updateMatrixWorld();
     this.linternaLuz.seguir(this.camara);
     for (const fn of this.porFotograma) fn(this.camara, tiempo);
+    const t1 = performance.now();
 
-    if (this.nivel) {
-      const f = this.nivel.indiceParpadeo >= 0 ? this.averiadaFija ?? factorAveriada(tiempo) : 1;
-      this.nivel.uniformes.uParpadeo.value.w = f;
+    const n = this.nivel;
+    if (n) {
+      const f = n.indiceParpadeo >= 0 ? this.averiadaFija ?? factorAveriada(tiempo) : 1;
+      n.uniformes.uParpadeo.value.w = f;
       const pulso = this.baliza ? this.baliza.actualizar(tiempo) : 1;
-      const piloto = this.nivel.materiales.get('luz_emergencia');
-      if (piloto) piloto.emissiveIntensity = pulso;
-      if (this.atmosfera) {
+      if (this.piloto) {
+        this.piloto.std.emissiveIntensity = pulso;
+        for (const c of this.piloto.barato) c.copy(this.piloto.base).multiplyScalar(pulso);
+      }
+      if (n.sombreador !== 'alto') {
+        // sombreador barato: sondas elegidas por la cámara y linterna analítica
+        this.sondasBarato = elegirSondasBarato(n, this.camara.position, this.sondasBarato);
+        const b = n.uniformesBarato;
+        this.linternaLuz.aUniformes(b.uLinPos.value, b.uLinDir.value, b.uLinColor.value, b.uLinCono.value);
+      }
+      if (this.atmosfera && this.ajustes.atmosfera) {
         const u = this.atmosfera.u;
         u.uTiempo.value = tiempo;
         u.uLinOn.value = this.linternaLuz.activa ? 1 : 0;
         u.uLinPos.value.copy(this.linternaLuz.luz.position);
         u.uLinDir.value.subVectors(this.linternaLuz.luz.target.position, this.linternaLuz.luz.position).normalize();
-        this.atmosfera.pulso(pulso);
       }
+      this.atmosfera?.pulso(pulso);
     }
+    const t2 = performance.now();
 
     const r = this.renderer;
+    const ul = this.ultima;
     r.info.reset();
     r.toneMappingExposure = this.exposicion;
+    let t3: number, t4: number;
     if (this.ajustes.post) {
       r.setRenderTarget(this.post.escena);
       r.render(this.escena, this.camara);
-      const llamadasEscena = r.info.render.calls, triangulosEscena = r.info.render.triangles;
+      ul.llamadasEscena = r.info.render.calls;
+      ul.triangulosEscena = r.info.render.triangles;
+      t3 = performance.now();
       this.dibujarSuperpuesta();
-      this.post.matFinal.uniforms.uTiempo.value = tiempo;
+      t4 = performance.now();
       // la exposición la aplica el tone mapping de la pasada final (toneMappingExposure)
       this.post.terminar(r, tiempo);
-      this.ultima = { ...this.ultima, llamadas: r.info.render.calls, triangulos: r.info.render.triangles, llamadasEscena, triangulosEscena };
     } else {
       r.setRenderTarget(null);
       r.render(this.escena, this.camara);
-      const c = r.info.render.calls, t = r.info.render.triangles;
+      ul.llamadasEscena = r.info.render.calls;
+      ul.triangulosEscena = r.info.render.triangles;
+      t3 = performance.now();
       this.dibujarSuperpuesta();
-      const i = r.info.render;
-      this.ultima = { ...this.ultima, llamadas: i.calls, triangulos: i.triangles, llamadasEscena: c, triangulosEscena: t };
+      t4 = performance.now();
     }
+    ul.llamadas = r.info.render.calls;
+    ul.triangulos = r.info.render.triangles;
+    const t5 = performance.now();
+    const ti = this.tiempos;
+    ti.externos = t1 - t0;
+    ti.nivel = t2 - t1;
+    ti.escena = t3 - t2;
+    ti.arma = t4 - t3;
+    ti.post = t5 - t4;
   }
 
   /** Datos del último `render`. */

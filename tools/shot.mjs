@@ -865,7 +865,8 @@ for (const cal of ['alto', 'medio', 'bajo']) {
   check(`render: presupuesto en calidad ${cal} (< 100 llamadas, < 300.000 triángulos)`, peorCal.drawCalls > 0 && peorCal.drawCalls < 100 && peorCal.triangulos < 300000,
     `calls=${peorCal.drawCalls} (escena ${peorCal.drawCallsEscena}) tris=${peorCal.triangulos} programas=${rv.programas} paralaje=${rv.variante.paralaje}`);
 }
-check('render: en calidad baja sin paralaje ni suciedad sobre los reflejos y con un solo programa', !rv.variante.paralaje && !rv.variante.sucReflejos && rv.programas === 1);
+check('render: en calidad baja el sombreador barato (4 lecturas de textura) y con un solo programa', rv.variante.sombreador === 'bajo' && rv.lecturas[1] === 4 && rv.programas === 1,
+  `sombreador=${rv.variante.sombreador} lecturas=${rv.lecturas} programas=${rv.programas}`);
 await rn.evaluate(() => { lab.linterna(false); lab.calidad('alto'); lab.step(1 / 60, 1); });
 await rn.close();
 // En calidad baja se cargan los .webp de las cuatro sondas.
@@ -875,10 +876,112 @@ rb.on('console', (m) => { if (m.type() === 'error') errores.push(`render bajo ${
 await rb.goto(URL0 + '?capture&shot&calidad=bajo', { waitUntil: 'commit', timeout: 90000 });
 await rb.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
 rv = await rb.evaluate(() => { lab.step(1 / 60, 1); return lab.nivel(); });
-check('render: en calidad baja las cuatro sondas llegan como .webp', rv.sondas === 4 && rv.sondasHdr === 0 && !rv.variante.paralaje,
+check('render: en calidad baja las cuatro sondas llegan como .webp', rv.sondas === 4 && rv.sondasHdr === 0 && rv.variante.sombreador === 'bajo',
   `sondas=${rv.sondas} hdr=${rv.sondasHdr} descarga=${(rv.bytesSondas / 1e6).toFixed(2)} MB`);
 await rb.close();
 check('render: sin errores de consola', errores.length === errRender, errores.slice(errRender).join(' | '));
+// ───────────────────────── Rendimiento en móvil (H5.1) ─────────────────────────
+// Sombreador barato en medio y bajo, capturas a la resolución del móvil de referencia (763 × 251 css,
+// dpr 2: 915 × 301 en bajo, 1068 × 351 en medio) y calidad inicial automática.
+const mvErr = errores.length;
+const mvPag = await browser.newPage({ viewport: { width: 763, height: 251 }, deviceScaleFactor: 2 });
+mvPag.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`móvil ${m.type()}: ${m.text()}`); });
+mvPag.on('pageerror', (e) => errores.push('móvil ' + String(e)));
+await mvPag.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
+await mvPag.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+await mvPag.waitForFunction('lab.armaVista().cargado || lab.armaVista().error', null, { timeout: 120000 });
+// Dibuja una cámara y devuelve el lienzo (PNG) con su brillo medio y su contraste por zonas.
+const mvVer = (cal, cam, extra = {}) => mvPag.evaluate(([c, cal, extra]) => {
+  lab.calidad(cal); lab.linterna(!!extra.linterna);
+  if (extra.reflejos !== undefined) lab.ajuste('reflejos', extra.reflejos);
+  lab.teleport(...c.pie); lab.look(c.yaw, c.pitch); lab.step(1 / 60, 1); lab.step(1 / 60, 1);
+  const cv = document.getElementById('lienzo');
+  const o = new OffscreenCanvas(cv.width, cv.height);
+  const ctx = o.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(cv, 0, 0);
+  const d = ctx.getImageData(0, 0, cv.width, cv.height).data;
+  // mitad inferior central: el suelo (con reflejos)
+  const suelo = ctx.getImageData(Math.round(cv.width * 0.3), Math.round(cv.height * 0.75), Math.round(cv.width * 0.4), Math.round(cv.height * 0.25)).data;
+  const lum = (a) => { let s = 0, s2 = 0, n = a.length / 4; for (let i = 0; i < a.length; i += 4) { const l = 0.2126 * a[i] + 0.7152 * a[i + 1] + 0.0722 * a[i + 2]; s += l; s2 += l * l; } const m = s / n; return [m, Math.sqrt(Math.max(0, s2 / n - m * m))]; };
+  let sat = 0;
+  for (let i = 0; i < d.length; i += 4) sat += Math.max(d[i], d[i + 1], d[i + 2]) - Math.min(d[i], d[i + 1], d[i + 2]);
+  const [media, contraste] = lum(d);
+  const st = lab.state(), nv = lab.nivel();
+  if (extra.reflejos !== undefined) lab.ajuste('reflejos', 1);
+  return { png: cv.toDataURL('image/png'), w: cv.width, h: cv.height, media, contraste, saturacion: sat / (d.length / 4), suelo: lum(suelo)[0], st, nv };
+}, [apuntar(cam), cal, extra]);
+// Une sala (arriba) y pasillo (abajo) en un PNG a la resolución real del búfer.
+const mvGuardar = async (nombre, a, b) => {
+  const png = await mvPag.evaluate(async ([a, b]) => {
+    const img = async (u) => { const i = new Image(); i.src = u; await i.decode(); return i; };
+    const [ia, ib] = [await img(a.png), await img(b.png)];
+    const c = document.createElement('canvas');
+    c.width = Math.max(ia.width, ib.width); c.height = ia.height + ib.height;
+    const ctx = c.getContext('2d');
+    ctx.drawImage(ia, 0, 0); ctx.drawImage(ib, 0, ia.height);
+    return c.toDataURL('image/png');
+  }, [a, b]);
+  fs.writeFileSync(path.join(OUT, nombre + '.png'), Buffer.from(png.split(',')[1], 'base64'));
+};
+const mvRes = {};
+for (const cal of ['alto', 'medio', 'bajo']) {
+  mvRes[cal] = { sala: await mvVer(cal, CAMARAS.sala), pasillo: await mvVer(cal, CAMARAS.pasillo) };
+}
+await mvGuardar('movil_medio', mvRes.medio.sala, mvRes.medio.pasillo);
+await mvGuardar('movil_bajo', mvRes.bajo.sala, mvRes.bajo.pasillo);
+const mvB = mvRes.bajo.sala, mvM = mvRes.medio.sala;
+check('móvil: búfer de 915 × 301 en bajo y 1068 × 351 en medio', mvB.w === 915 && mvB.h === 301 && mvM.w === 1068 && mvM.h === 351, `bajo ${mvB.w}×${mvB.h} medio ${mvM.w}×${mvM.h}`);
+check('móvil: bajo con el sombreador barato (4 lecturas, sin ramas) y un solo programa',
+  mvB.nv.variante.sombreador === 'bajo' && mvB.nv.lecturas[0] === 4 && mvB.nv.lecturas[1] === 4 && mvB.nv.programas === 1,
+  `lecturas=${mvB.nv.lecturas} programas=${mvB.nv.programas}`);
+check('móvil: medio con normales y dos sondas (6 lecturas) y un solo programa',
+  mvM.nv.variante.sombreador === 'medio' && mvM.nv.lecturas[1] === 6 && mvM.nv.programas === 1,
+  `lecturas=${mvM.nv.lecturas} programas=${mvM.nv.programas}`);
+check('móvil: alto sigue con el sombreador estándar', mvRes.alto.sala.nv.variante.sombreador === 'alto' && mvRes.alto.sala.nv.variante.paralaje);
+// «Bajo debe seguir pareciendo el mismo juego»: mismo brillo medio que alto (±20 %), con contraste y color.
+for (const cal of ['medio', 'bajo']) for (const sitio of ['sala', 'pasillo']) {
+  const a = mvRes.alto[sitio], b = mvRes[cal][sitio];
+  check(`móvil: ${cal} en ${sitio} con el brillo de alto (±20 %), contraste y color`,
+    Math.abs(b.media / a.media - 1) < 0.2 && b.contraste > 0.7 * a.contraste && b.saturacion > 0.6 * a.saturacion,
+    `media ${b.media.toFixed(1)} (alto ${a.media.toFixed(1)}) contraste ${b.contraste.toFixed(1)} (${a.contraste.toFixed(1)}) color ${b.saturacion.toFixed(1)} (${a.saturacion.toFixed(1)})`);
+}
+// Reflejo sencillo: en bajo el suelo refleja la sonda (sin reflejos queda más oscuro).
+const mvSinRefl = await mvVer('bajo', CAMARAS.pasillo, { reflejos: 0 });
+check('móvil: bajo conserva el reflejo de la sonda en el suelo', mvRes.bajo.pasillo.suelo > mvSinRefl.suelo * 1.1,
+  `suelo ${mvRes.bajo.pasillo.suelo.toFixed(1)} sin reflejos ${mvSinRefl.suelo.toFixed(1)}`);
+// La linterna ilumina en el sombreador barato.
+const mvLin = await mvVer('bajo', CAMARAS.pasillo, { linterna: true });
+check('móvil: la linterna ilumina el nivel en bajo', mvLin.media > mvRes.bajo.pasillo.media * 1.05,
+  `con linterna ${mvLin.media.toFixed(1)} sin ella ${mvRes.bajo.pasillo.media.toFixed(1)}`);
+check('móvil: menos llamadas en bajo que en alto (sin posprocesado ni sombras)', mvB.st.drawCalls < mvRes.alto.sala.st.drawCalls,
+  `bajo ${mvB.st.drawCalls} alto ${mvRes.alto.sala.st.drawCalls}`);
+await mvPag.close();
+
+// Calidad inicial: sin ?capture ni ?calidad, en un dispositivo táctil (y con GPU por software) empieza en bajo;
+// el selector de opciones la cambia y se recuerda en localStorage.
+const mvTac = await browser.newPage({ viewport: { width: 640, height: 300 }, hasTouch: true, isMobile: true, deviceScaleFactor: 1 });
+mvTac.on('pageerror', (e) => errores.push('móvil táctil ' + String(e)));
+await mvTac.goto(URL0, { waitUntil: 'commit', timeout: 90000 });
+await mvTac.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+let mvT = await mvTac.evaluate(() => ({ cal: lab.state().calidad, sel: !!document.querySelector('#ajustes select[data-ajuste="calidad"]') }));
+check('calidad inicial: táctil empieza en bajo', mvT.cal === 'bajo', mvT.cal);
+check('calidad: selector visible en el panel de ajustes', mvT.sel);
+mvT = await mvTac.evaluate(() => {
+  const sel = document.querySelector('#ajustes select[data-ajuste="calidad"]');
+  sel.value = 'medio'; sel.dispatchEvent(new Event('change'));
+  return { cal: lab.state().calidad, guardada: JSON.parse(localStorage.getItem('deriva.calidad')) };
+});
+check('calidad: elegir «Media» la fija y la guarda', mvT.cal === 'medio' && mvT.guardada?.modo === 'medio', JSON.stringify(mvT.guardada));
+await mvTac.reload({ waitUntil: 'commit' });
+await mvTac.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+mvT = await mvTac.evaluate(() => {
+  const r = { cal: lab.state().calidad, sel: document.querySelector('#ajustes select[data-ajuste="calidad"]')?.value };
+  localStorage.removeItem('deriva.calidad');
+  return r;
+});
+check('calidad: al volver se recuerda la elegida', mvT.cal === 'medio' && mvT.sel === 'medio', JSON.stringify(mvT));
+await mvTac.close();
+check('móvil: sin errores de consola', errores.length === mvErr, errores.slice(mvErr).join(' | '));
 // ───────────────────────── Munición, recogidas y tienda (H2.7) ─────────────────────────
 // En la página principal (844 × 390, táctil). Las comprobaciones de interfaz usan toques reales.
 const errEco = errores.length;
