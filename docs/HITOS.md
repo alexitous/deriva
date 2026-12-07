@@ -161,7 +161,7 @@ Se actualiza al cerrar cada tarea.
 - H2.8 — hecha y fusionada: proyectil real, sacudida de cámara, apariciones del coloso, tienda y señales (publicada). Pendiente: el glóbulo parece un globo melocotón; `radioLibre` de las apariciones no lo escribe el generador del nivel
 - H1.10 — hecha y fusionada: arma iluminada por la escena con la misma exposición, proyectil de sellante (publicada). Pendiente: el polímero del fusil brilla gris bajo las luminarias (rugosidad del modelo, exige regenerar texturas); humo y mancha del proyectil apenas visibles
 - **Bloqueante**: injugable en el móvil de Alex (Mali-G52: 7 fps en alto, 33 en bajo, 23 con 12 drones; el arma no carga). Medidas en `docs/tareas/H5.1.md`
-- H5.1 (sombreador de nivel barato, calidad automática, Opus), H5.2 (CPU de drones y simulación, arma que no carga, Opus) — en curso
+- H5.1 y H5.2 — hechas, fusionadas y publicadas (sombreador barato, calidad automática, CPU de drones y simulación, carga del arma con reserva). Verificación completa limpia (249) con la máquina libre; con carga alta se cuelga una captura del escupidor. **Falta la medida de Alex con `?diag`**: sin ella no se sabe si el juego vuelve a ser jugable
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
