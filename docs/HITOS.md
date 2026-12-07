@@ -146,13 +146,13 @@ Se actualiza al cerrar cada tarea.
 - H0.3 — hecha y fusionada
 - H0.4 — hecha y fusionada
 - H0.6 — publicada (https://alexitous.github.io/deriva/, 60 fps en el móvil de Alex)
-- H0.7 — en curso
+- H0.7 — hecha y fusionada: nivel regenerado (sala amueblada, desgaste, sondas HDR), publicado con el render antiguo
 - H1.2a — hecha por el orquestador: fusil M74-A «Cerbero» según el concepto de Alex, fusionado
 - H1.5 — hecha y fusionada: partida jugable con HUD, disparo y drones provisionales (publicada)
 - H1.2b — hecha y fusionada: fusil en primera persona (publicada). Pendiente: pantalla de munición mirando al jugador, manos, modelos de pistola y escopeta
 - H1.4a — hecha y fusionada: modelo del reptador KM-07 (17.124 triángulos, 23 partes)
 - H1.4b (reptador instanciado y animado en el juego, Opus) — en curso
-- H0.8 — a la espera de H0.7
+- H0.8 (render con los datos nuevos del nivel, Opus) — en curso
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
