@@ -1194,6 +1194,274 @@ await ene.screenshot({ path: path.join(OUT, 'mezcla.png'), timeout: 400000 });
 check('mezcla: sin errores de consola', errores.length === errEne, errores.slice(errEne).join(' | '));
 await ene.close();
 
+// ───────────────────────── Pulido de combate (H2.8) ─────────────────────────
+// Proyectil del escupidor con su radio real, apariciones del coloso donde cabe, tienda antes de la
+// oleada 1 y con el HUD oculto, sacudida de cámara (solo la dibujada) y su ajuste, y señales de combate.
+const errPul = errores.length;
+const fuenteEnemigos = fs.readFileSync('src/sim/datos/enemigos.ts', 'utf8');
+const RADIO_PROYECTIL = Number(/radioProyectil:\s*([\d.]+)/.exec(fuenteEnemigos)[1]);
+const RADIO_AREA = Number(/ESCUPIDOR = \{[\s\S]*?radioArea:\s*([\d.]+)/.exec(fuenteEnemigos)[1]);
+const RADIO_COLOSO = Number(/coloso: \{[\s\S]*?radio:\s*([\d.]+)/.exec(fuenteEnemigos)[1]);
+/** Radio libre calculado aquí, aparte del juego: distancia en planta a las cajas que invaden 0,3-2,2 m sobre el suelo. */
+const radioLibreNivel = (pos) => {
+  let r = Infinity;
+  for (const c of nivel.colisiones) {
+    if (c.max[1] <= pos[1] + 0.3 || c.min[1] >= pos[1] + 2.2) continue;
+    r = Math.min(r, Math.hypot(Math.max(c.min[0] - pos[0], 0, pos[0] - c.max[0]), Math.max(c.min[2] - pos[2], 0, pos[2] - c.max[2])));
+  }
+  return r;
+};
+
+// P1. Apariciones del coloso: 100 con semilla, nunca donde no cabe (radio libre medido con las colisiones).
+const apar = await ev(() => lab.probarApariciones('coloso', 100, 2024));
+const zonasColoso = new Map();
+for (const a of apar) zonasColoso.set(a.zona, (zonasColoso.get(a.zona) ?? 0) + 1);
+const malas = apar.filter((a) => {
+  const pt = nivel.apariciones.find((x) => x.zona === a.zona);
+  return !pt || radioLibreNivel(pt.pos) < RADIO_COLOSO || !a.admite;
+});
+const oeste = nivel.apariciones.filter((a) => radioLibreNivel(a.pos) < RADIO_COLOSO + 0.05).map((a) => a.zona);
+check('pulido: 100 apariciones de coloso con semilla, ninguna donde no cabe', apar.length === 100 && malas.length === 0 && zonasColoso.size >= 3,
+  `${[...zonasColoso].map(([z, n]) => `${z}=${n}`).join(' ')} · sin sitio: ${oeste.join(', ')} · fallos=${malas.length}`);
+check('pulido: los puntos del oeste están marcados como sin sitio para el coloso', oeste.length === 2 && oeste.every((z) => !zonasColoso.has(z)) &&
+  nivel.apariciones.every((a) => typeof a.radioLibre === 'number' && Math.abs(a.radioLibre - radioLibreNivel(a.pos)) < 0.002),
+  nivel.apariciones.map((a) => `${a.zona}=${a.radioLibre}`).join(' '));
+
+// P2. Tienda: no se ofrece antes de la oleada 1 (ni junto a la consola); en la pausa sí, y al abrirla el HUD se oculta.
+const consola = nivel.terminales[0].pos;
+pa = await ev((t) => {
+  lab.disparar(false); lab.reset(); lab.empezar(); lab.invulnerable(true);
+  lab.teleport(t[0], 0, t[2]); lab.look(Math.PI / 2, -0.25); lab.step(1 / 60, 2);
+  const r = lab.tienda(true); lab.step(1 / 60, 1);
+  return { ...r, abiertaTras: lab.partida().tienda.abierta };
+}, consola);
+check('pulido: la tienda no se ofrece antes de la oleada 1 (junto a la consola, en la preparación)', pa.faseOleadas === 'preparacion' && pa.oleada === 0 && !pa.tienda.disponible && !pa.abiertaTras && !(await page.locator('#tienda-boton').isVisible()),
+  `fase=${pa.faseOleadas} disponible=${pa.tienda.disponible} abierta=${pa.abiertaTras}`);
+const tablaTienda = [0, 1].map(() => ({ composicion: { reptador: 3, escupidor: 0, coloso: 0 }, intervalo: 0.3, maxSimultaneo: 3, jefe: false, objetivoExterior: false, pausa: 60 }));
+pa = await ev(({ ol, t }) => {
+  lab.reset(); lab.empezarOleadas(ol); lab.invulnerable(true); lab.teleport(0, 0, 0.8); lab.saltarPausa();
+  lab.step(1 / 60, 1, false);
+  lab.disparar(true);
+  for (let i = 0; i < 60 * 60 && lab.partida().faseOleadas !== 'pausa'; i++) {
+    const d = lab.partida().lista[0];
+    if (d) lab.apuntarA(...d.centro);
+    lab.step(1 / 60, 1, false);
+  }
+  lab.disparar(false);
+  lab.teleport(t[0], 0, t[2]); lab.look(Math.PI / 2, -0.25); lab.step(1 / 60, 2);
+  return lab.partida();
+}, { ol: tablaTienda, t: consola });
+const hudAntes = await page.locator('#hud').isVisible();
+check('pulido: tras la oleada 1, junto a la consola, se ofrece la tienda', pa.faseOleadas === 'pausa' && pa.oleada === 1 && pa.tienda.disponible && hudAntes,
+  `fase=${pa.faseOleadas} oleada=${pa.oleada} créditos=${pa.creditos}`);
+await page.locator('#tienda-boton').tap();
+pa = await ev(() => { lab.step(1 / 60, 1); return lab.partida(); });
+const hudTienda = await page.locator('#hud').isVisible();
+const tactilTienda = await page.locator('#tactil').evaluate((e) => getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().width > 0).catch(() => false);
+check('pulido: con la tienda abierta el HUD y los controles de debajo se ocultan', pa.tienda.abierta && !pa.hud && !hudTienda && !tactilTienda,
+  `abierta=${pa.tienda.abierta} hud=${hudTienda} táctil=${tactilTienda}`);
+await shot('tienda');
+pa = await ev(() => { lab.tienda(false); lab.step(1 / 60, 1); return lab.partida(); });
+check('pulido: al cerrar la tienda vuelve el HUD', !pa.tienda.abierta && pa.hud && await page.locator('#hud').isVisible());
+
+// P3. Sacudida de cámara: desplaza la cámara dibujada y no la mira; disparo muy leve; el coloso cerca sí, lejos no.
+let cm = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.teleport(0.2, 0, 0); lab.look(0.3, 0.1); lab.step(1 / 60, 30);
+  return lab.camara();
+});
+const distV = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+check('sacudida: en reposo la cámara dibujada es la de los ojos', distV(cm.dibujada.pos, cm.ojos) < 1e-6 && cm.dibujada.alabeo === 0 && cm.activa, JSON.stringify(cm.dibujada.pos));
+const centro = await page.locator('#lienzo').evaluate((e) => { const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+let pico = { d: 0, alabeo: 0, mira: 0, yaw: 0, pitch: 0 };
+for (let k = 0; k < 5; k++) {
+  const r = await ev((k) => {
+    if (k === 0) lab.sacudir(1);
+    lab.step(1 / 60, 2);
+    const c = lab.camara();
+    // un punto a 20 m en la dirección de la mira real cae en el centro de la pantalla
+    const f = [-Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), -Math.cos(c.yaw) * Math.cos(c.pitch)];
+    return { c, px: lab.proyectar(c.ojos[0] + f[0] * 20, c.ojos[1] + f[1] * 20, c.ojos[2] + f[2] * 20) };
+  }, k);
+  pico.d = Math.max(pico.d, distV(r.c.dibujada.pos, r.c.ojos));
+  pico.alabeo = Math.max(pico.alabeo, Math.abs(r.c.dibujada.alabeo));
+  pico.mira = Math.max(pico.mira, r.px ? Math.hypot(r.px[0] - centro[0], r.px[1] - centro[1]) : 1e9);
+  pico.yaw = Math.max(pico.yaw, Math.abs(r.c.yaw - cm.yaw), Math.abs(r.c.dibujada.yaw - cm.yaw));
+  pico.pitch = Math.max(pico.pitch, Math.abs(r.c.pitch - cm.pitch), Math.abs(r.c.dibujada.pitch - cm.pitch));
+}
+check('sacudida: un golpe desplaza la cámara dibujada (y la gira sobre su eje de visión)', pico.d > 0.008 && pico.alabeo > 0.003,
+  `desplazamiento ${(pico.d * 100).toFixed(1)} cm, alabeo ${(pico.alabeo * 57.3).toFixed(2)}°`);
+check('sacudida: la mira no se mueve (yaw y pitch iguales; la mira real cae en el centro a < 3 px)', pico.yaw < 1e-9 && pico.pitch < 1e-9 && pico.mira < 3,
+  `Δyaw=${pico.yaw} Δpitch=${pico.pitch} mira a ${pico.mira.toFixed(2)} px del centro`);
+cm = await ev(() => { for (let i = 0; i < 10; i++) lab.step(1 / 60, 9); return lab.camara(); });
+check('sacudida: el muelle amortiguado vuelve al reposo', cm.magnitud === 0 && distV(cm.dibujada.pos, cm.ojos) < 1e-6, `magnitud=${cm.magnitud}`);
+cm = await ev(() => {
+  lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false);
+  let max = lab.camara().magnitud;
+  for (let i = 0; i < 8; i++) { lab.step(1 / 60, 1); max = Math.max(max, lab.camara().magnitud); }
+  return { max, ...lab.camara() };
+});
+check('sacudida: el retroceso al disparar es muy leve (< 5 mm)', cm.max > 0 && cm.max < 0.005, `${(cm.max * 1000).toFixed(2)} mm`);
+const sacColoso = (lejos) => ev((lejos) => {
+  lab.pausar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  if (lejos) { lab.teleport(0.2, 0, -14.2); lab.aparecer('coloso', 0, 0, 2.6); } else { lab.teleport(0.2, 0, 0.5); lab.aparecer('coloso', 0, 0, -4.5); }
+  lab.step(1 / 60, 1);
+  const i0 = lab.camara().impulsos, p0 = lab.colosos().pisadas + lab.colosos().golpes;
+  let max = 0;
+  // lejos: 3,5 s (aparece, reacciona y anda algo más de un segundo: sigue a más de 12 m); cerca: 4 s
+  for (let i = 0; i < (lejos ? 35 : 40); i++) { lab.pasosEnemigos(6); max = Math.max(max, lab.camara().magnitud); }
+  const c = lab.colosos();
+  const o = lab.state().ojos, d = c.drones[0].pos;
+  return { impulsos: lab.camara().impulsos - i0, eventos: c.pisadas + c.golpes - p0, max, dist: Math.hypot(o[0] - d[0], o[2] - d[2]) };
+}, lejos);
+let sc = await sacColoso(false);
+check('sacudida: las pisadas y golpes del coloso cerca sacuden la cámara', sc.eventos > 0 && sc.impulsos > 0 && sc.max > 0.002,
+  `${sc.eventos} pisadas/golpes, ${sc.impulsos} impulsos, pico ${(sc.max * 100).toFixed(2)} cm, a ${sc.dist.toFixed(1)} m`);
+sc = await sacColoso(true);
+check('sacudida: a más de 12 m el coloso no sacude', sc.eventos > 0 && sc.impulsos === 0 && sc.max === 0 && sc.dist > 12,
+  `${sc.eventos} pisadas a ${sc.dist.toFixed(1)} m, ${sc.impulsos} impulsos`);
+// Ajuste «Sacudida de cámara» en opciones: activado por defecto, se guarda y apagado no hay sacudida.
+await page.locator('#ajustes-boton').tap();
+const casilla = page.locator('#ajustes input[data-ajuste=sacudida]');
+const porDefecto = await casilla.isChecked();
+const etiqueta = await page.locator('#ajustes label:has(input[data-ajuste=sacudida])').innerText();
+await casilla.tap();
+const sacGuardada = await ev(() => JSON.parse(localStorage.getItem('deriva.ajustes') ?? '{}').sacudida);
+await page.locator('#ajustes-boton').tap();
+cm = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.teleport(0.2, 0, 0.5); lab.step(1 / 60, 2);
+  const i0 = lab.camara().impulsos;
+  lab.sacudir(1);
+  let max = 0;
+  for (let i = 0; i < 5; i++) { lab.step(1 / 60, 2); const c = lab.camara(); max = Math.max(max, Math.hypot(c.dibujada.pos[0] - c.ojos[0], c.dibujada.pos[1] - c.ojos[1], c.dibujada.pos[2] - c.ojos[2]) + Math.abs(c.dibujada.alabeo)); }
+  lab.aparecer('coloso', 0, 0, -4);
+  lab.step(1 / 60, 1);
+  for (let i = 0; i < 40; i++) { lab.pasosEnemigos(6); const c = lab.camara(); max = Math.max(max, c.magnitud); }
+  return { max, ...lab.camara(), impulsos: lab.camara().impulsos - i0 };
+});
+check('sacudida: ajuste «Sacudida de cámara» activado por defecto y guardado al cambiarlo', porDefecto && /Sacudida de cámara/.test(etiqueta) && sacGuardada === false, `por defecto=${porDefecto} guardado=${sacGuardada}`);
+check('sacudida: con el ajuste apagado no hay sacudida (ni golpe ni coloso)', !cm.activa && cm.max === 0 && cm.impulsos === 0, `max=${cm.max} impulsos=${cm.impulsos}`);
+await page.locator('#ajustes-boton').tap();
+await casilla.tap();
+await page.locator('#ajustes-boton').tap();
+check('sacudida: se vuelve a activar', await ev(() => { lab.step(1 / 60, 1); return lab.camara().activa; }));
+
+// P4. Señales: aviso del punto débil la primera vez que entra un coloso, flecha al borde con pocos drones
+// y marcador distinto (con el daño) al acertar en el núcleo.
+const tablaColoso = [{ composicion: { reptador: 0, escupidor: 0, coloso: 1 }, intervalo: 0.3, maxSimultaneo: 3, jefe: false, objetivoExterior: false, pausa: 30 }];
+pa = await ev((ol) => {
+  lab.reset(); lab.empezarOleadas(ol); lab.invulnerable(true); lab.teleport(0.2, 0, -1); lab.saltarPausa();
+  for (let i = 0; i < 120 && lab.partida().lista.length === 0; i++) lab.step(1 / 60, 1, false);
+  lab.step(1 / 60, 1);
+  return lab.partida();
+}, tablaColoso);
+check('señales: «PUNTO DÉBIL: ESPALDA» al aparecer el primer coloso', pa.lista[0]?.tipo === 'coloso' && /PUNTO DÉBIL: ESPALDA/.test(pa.aviso) && await page.locator('#hud .aviso').isVisible(), `aviso="${pa.aviso}"`);
+const col = pa.lista[0];
+pa = await ev((c) => {
+  const o = lab.state().ojos;
+  lab.look(Math.atan2(-(c.centro[0] - o[0]), -(c.centro[2] - o[2])) + Math.PI, 0);
+  lab.step(1 / 60, 1); lab.step(1 / 60, 1);
+  return lab.partida();
+}, col);
+const flechaCaja = await page.locator('#hud .flecha i').boundingBox();
+check('señales: con 3 drones o menos, flecha al borde hacia el que no se ve', pa.flecha && !!flechaCaja && (flechaCaja.x < 80 || flechaCaja.x > 844 - 100 || flechaCaja.y > 390 - 130 || flechaCaja.y < 110),
+  `flecha=${pa.flecha} en ${flechaCaja ? `${flechaCaja.x.toFixed(0)},${flechaCaja.y.toFixed(0)}` : '-'}`);
+await shot('senales');
+pa = await ev((c) => { lab.apuntarA(...c.centro); lab.step(1 / 60, 1); lab.step(1 / 60, 1); return lab.partida(); }, col);
+check('señales: sin flecha cuando el dron se ve', !pa.flecha);
+const debil = await ev((c) => {
+  lab.danar(c.id, 10, true); lab.step(1 / 60, 1);
+  const el = document.querySelector('#hud .impacto');
+  return { debil: el.classList.contains('debil'), opacidad: Number(getComputedStyle(el).opacity), num: document.querySelector('#hud .dano-debil').textContent };
+}, col);
+// Un disparo de verdad a un reptador (sin punto débil): marcador normal. Antes se retira el coloso
+// (el disparo automático táctil seguiría acertándole en la espalda).
+const normal = await ev((c) => {
+  lab.danar(c.id, 1e6);
+  lab.step(1 / 60, 150, false);
+  lab.teleport(0.2, 0, -1); lab.look(0, 0);
+  lab.aparecer('reptador', 0.2, 0, -4);
+  lab.step(1 / 60, 40, false);
+  const d = lab.partida().lista.find((x) => x.tipo === 'reptador');
+  lab.apuntarA(...d.centro);
+  lab.disparar(true); lab.step(1 / 60, 1); lab.disparar(false);
+  const el = document.querySelector('#hud .impacto');
+  return { debil: el.classList.contains('debil'), opacidad: Number(getComputedStyle(el).opacity) };
+}, col);
+check('señales: acierto en el núcleo con marcador distinto y número de daño (y normal en un reptador)', debil.debil && debil.opacidad > 0.5 && /^−\d+$/.test(debil.num) && !normal.debil && normal.opacidad > 0.5,
+  `núcleo: debil=${debil.debil} número="${debil.num}" · disparo a un reptador: debil=${normal.debil} opacidad=${normal.opacidad}`);
+await ev(() => { lab.reset(); lab.step(1 / 60, 1); });
+
+// P5. Proyectil del escupidor (página 1280 × 720 con ?shot): glóbulo con el radio real, estela, mancha y anillo del área.
+const pp = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
+pp.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warning') errores.push(`proyectil ${m.type()}: ${m.text()}`); });
+pp.on('pageerror', (e) => errores.push('proyectil ' + String(e)));
+await pp.goto(URL0 + '?capture&shot', { waitUntil: 'commit', timeout: 90000 });
+await pp.waitForFunction('window.lab && window.lab.ready', null, { timeout: 120000 });
+await pp.waitForFunction('lab.escupidores().cargado || lab.escupidores().error', null, { timeout: 120000 });
+const PP = (fn, arg) => pp.evaluate(fn, arg);
+let pr = await PP(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.linterna(true);
+  lab.teleport(0.2, 0, -1); lab.look(0, 0);
+  lab.aparecer('escupidor', 0, 0, -8.6);
+  lab.step(1 / 60, 1);
+  const n0 = lab.escupidores().disparos;
+  let i = 0;
+  for (; i < 1200 && lab.escupidores().disparos === n0; i++) lab.pasosEnemigos(1);
+  lab.step(1 / 60, 1);
+  for (let k = 0; k < 7; k++) lab.step(1 / 60, 1);
+  const p = lab.proyectiles();
+  lab.pausar(true);
+  return { i, p, d: lab.escupidores().drones[0] };
+});
+check('proyectil: se dibuja con el radio real de la simulación', pr.p.globos >= 1 && Math.abs(pr.p.radioDibujado - RADIO_PROYECTIL) < 1e-6 && Math.abs(pr.p.radioSimulacion - RADIO_PROYECTIL) < 1e-6 && pr.p.estelas >= 1,
+  `radio dibujado ${pr.p.radioDibujado} m (simulación ${pr.p.radioSimulacion}, datos ${RADIO_PROYECTIL}) globos=${pr.p.globos} estelas=${pr.p.estelas} tras ${pr.i} pasos`);
+// Desde un lado, para ver glóbulo, estela y torreta.
+const vistaLado = await PP(({ p, d }) => {
+  const ojo = [p.ultimo[0] + 2.6, 1.45, p.ultimo[2] + 2.4];
+  lab.teleport(ojo[0], 0, ojo[2]);
+  const mid = [(p.ultimo[0] + d.pos[0]) / 2, p.ultimo[1], (p.ultimo[2] + d.pos[2]) / 2];
+  lab.look(Math.atan2(-(mid[0] - ojo[0]), -(mid[2] - ojo[2])), Math.atan2(mid[1] - 1.65, Math.hypot(mid[0] - ojo[0], mid[2] - ojo[2])));
+  lab.step(1 / 60, 1); lab.step(1 / 60, 1);
+  const c = lab.proyectar(...p.ultimo), t = lab.proyectar(d.boca[0], d.boca[1], d.boca[2]);
+  return { c, t, st: lab.state(), p: lab.proyectiles() };
+}, pr);
+check('proyectil: glóbulo y estela dentro del presupuesto de dibujo', vistaLado.p.globos >= 1 && vistaLado.st.drawCalls < 100, `calls=${vistaLado.st.drawCalls}`);
+{
+  const cx = vistaLado.c ? (vistaLado.c[0] + (vistaLado.t?.[0] ?? vistaLado.c[0])) / 2 : 640;
+  const cy = vistaLado.c ? (vistaLado.c[1] + (vistaLado.t?.[1] ?? vistaLado.c[1])) / 2 : 360;
+  await pp.screenshot({ path: path.join(OUT, 'proyectil.png'), timeout: 400000, clip: { x: Math.max(0, Math.min(1280 - 800, cx - 400)), y: Math.max(0, Math.min(720 - 450, cy - 225)), width: 800, height: 450 } });
+}
+// Impacto: el jugador vuelve a su sitio y el glóbulo le alcanza; mancha en el suelo y anillo del área un instante.
+pr = await PP(() => {
+  lab.teleport(0.2, 0, -1); lab.look(0, 0);
+  lab.pausar(false);
+  const i0 = lab.proyectiles().impactos;
+  let k = 0;
+  for (; k < 40 && lab.proyectiles().impactos === i0; k++) lab.step(1 / 60, 3);
+  const nada = lab.proyectiles();
+  // se aparta del escupidor para que no vuelva a disparar mientras se mira la mancha
+  lab.pausar(true);
+  return { k, p: nada };
+});
+check('proyectil: al impactar deja una mancha y dibuja el radio real del área', pr.p.impactos >= 1 && pr.p.manchas >= 1 && pr.p.anillos >= 1 && Math.abs(pr.p.radioAnillo - RADIO_AREA) < 1e-6,
+  `manchas=${pr.p.manchas} anillos=${pr.p.anillos} radio del área ${pr.p.radioAnillo} m (datos ${RADIO_AREA})`);
+const manchaVista = await PP(() => {
+  lab.teleport(0.2, 0, 0.6); lab.look(0, -0.75); lab.step(1 / 60, 1); lab.step(1 / 60, 1);
+  return lab.proyectiles();
+});
+await pp.screenshot({ path: path.join(OUT, 'proyectil_impacto.png'), timeout: 400000 });
+pr = await PP(() => {
+  for (let i = 0; i < 6; i++) lab.step(1 / 60, 6);
+  const despues = lab.proyectiles();
+  for (let i = 0; i < 10; i++) lab.step(1 / 60, 40);
+  return { despues, final: lab.proyectiles() };
+});
+check('proyectil: el anillo del área dura un instante y la mancha unos segundos', manchaVista.anillos >= 0 && pr.despues.anillos === 0 && pr.despues.manchas >= 1 && pr.final.manchas === 0,
+  `a los 0,6 s: anillos=${pr.despues.anillos} manchas=${pr.despues.manchas}; a los 7 s: manchas=${pr.final.manchas}`);
+await pp.close();
+check('pulido: sin errores de consola', errores.length === errPul, errores.slice(errPul).join(' | '));
+
 await browser.close();
 srv.close();
 console.log(fallos ? `\n${fallos} comprobaciones fallidas` : '\nTodo correcto');

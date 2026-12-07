@@ -25,6 +25,22 @@
 #hud .impacto::before { transform: rotate(45deg); }
 #hud .impacto::after { transform: rotate(-45deg); }
 #hud .impacto.baja::before, #hud .impacto.baja::after { background: linear-gradient(var(--alerta) 0 36%, transparent 36% 64%, var(--alerta) 64%); }
+/* Acierto en el núcleo de la espalda (punto débil): ámbar, más grande y con un número de daño pequeño. */
+#hud .impacto.debil { width: 30px; height: 30px; margin: -15px 0 0 -15px; }
+#hud .impacto.debil::before, #hud .impacto.debil::after {
+  width: 3px; margin-left: -1.5px;
+  background: linear-gradient(var(--aviso) 0 34%, transparent 34% 66%, var(--aviso) 66%); box-shadow: 0 0 4px rgba(255,150,40,.9);
+}
+#hud .dano-debil { position: absolute; left: calc(50% + 20px); top: calc(50% - 30px); font-size: 12px; color: var(--aviso); opacity: 0; letter-spacing: .04em; }
+
+/* Flecha en el borde hacia el dron más cercano fuera de cuadro (quedan pocos). */
+#hud .flecha { position: absolute; left: 0; top: 0; width: 0; height: 0; display: none; }
+#hud .flecha i {
+  position: absolute; left: -11px; top: -13px; width: 0; height: 0;
+  border-left: 11px solid transparent; border-right: 11px solid transparent; border-bottom: 20px solid var(--alerta);
+  filter: drop-shadow(0 0 3px rgba(0,0,0,.9)); opacity: .85; animation: flecha-pulso 1s ease-in-out infinite;
+}
+@keyframes flecha-pulso { 50% { opacity: .45; } }
 
 /* Indicador direccional de daño: arcos alrededor del centro. */
 #hud .danos { position: absolute; left: 50%; top: 50%; width: 0; height: 0; }

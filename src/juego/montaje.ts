@@ -13,6 +13,8 @@ import { VistaReptadores } from '../vista/enemigos/reptadores';
 import { VistaEscupidores } from '../vista/enemigos/escupidores';
 import { VistaColosos } from '../vista/enemigos/colosos';
 import { EfectosDrones } from '../vista/enemigos/efectos';
+import { VistaProyectiles } from '../vista/proyectiles';
+import type { CamaraDatos } from '../vista/vista';
 import { Azar } from '../sim/azar';
 import { Hud } from '../interfaz/hud';
 import { Pantallas } from '../interfaz/pantallas';
@@ -24,6 +26,15 @@ import type { TipoEnemigo } from '../sim/datos/enemigos';
 import { almacenMarcaLocal } from './almacen';
 import { Juego, type FaseJuego, type OpcionesEmpezar } from './juego';
 import { mirarA } from './mira';
+import { aLocal, atenuacionColoso, Sacudida } from './sacudida';
+import { flechaBorde, FLECHA_QUEDAN } from '../interfaz/senales';
+import { Rejilla } from '../sim/nav/rejilla';
+import { Director, Marcador } from '../sim/oleadas';
+import { AlmacenMemoria } from '../sim/oleadas/simular';
+import { admiteTipo, puntosAparicion } from '../sim/partida/apariciones';
+
+/** Fuerza (0-1) de la sacudida por disparo de cada arma: muy leve, el arma ya tiene su retroceso. */
+const SACUDIDA_DISPARO: Readonly<Record<ArmaId, number>> = { pistola: 0.04, fusil: 0.03, escopeta: 0.08 };
 
 /** Velocidad (m/s) a partir de la cual la mira se abre por moverse. */
 const UMBRAL_MOVIENDOSE = 0.5;
@@ -82,6 +93,10 @@ export interface ResumenPartida {
   torretas: number;
   /** Último aviso pequeño del HUD (recogida o compra). */
   avisoRecogida: string;
+  /** Último aviso grande del HUD (oleada, jefe, punto débil). */
+  aviso: string;
+  /** Se ve la flecha del borde hacia un dron fuera de cuadro. */
+  flecha: boolean;
   hud: boolean;
   pantalla: 'inicio' | 'pausa' | 'fin' | null;
 }
@@ -102,8 +117,21 @@ export function instalarCombate(d: DepsCombate) {
   d.vista.anadir(colosos.grupo);
   d.vista.alDibujar((cam, t) => escupidores.actualizar(cam, t));
   d.vista.alDibujar((cam, t) => colosos.actualizar(cam, t));
-  provisional.ajusteProyectil = (id, pos, out) => escupidores.ajustarProyectil(id, pos, out);
+  // Proyectiles del escupidor con su radio real, estela y mancha (H2.8): después de animar la boca.
+  const proyectiles = new VistaProyectiles();
+  d.vista.anadir(proyectiles.grupo);
+  proyectiles.ajuste = (id, pos, out) => escupidores.ajustarProyectil(id, pos, out);
+  d.vista.alDibujar((_cam, t) => proyectiles.actualizar(t));
   d.vista.alDibujar((cam, t) => provisional.actualizar(cam, t));
+  // Sacudida de la cámara dibujada (la mira real no se toca): pisadas y golpes del coloso a menos de 12 m.
+  const sacudida = new Sacudida();
+  colosos.alSacudir = (e) => {
+    const o = d.jugador.ojos;
+    const k = atenuacionColoso(Math.hypot(o[0] - e.pos[0], o[1] - e.pos[1], o[2] - e.pos[2]));
+    if (k > 0) sacudida.impulso(e.fuerza * k, [0, -1, 0], e.tipo === 'pisada' ? 0.25 : 0.7);
+  };
+  let tSacudida: number | null = null;
+  let camaraDibujada: Required<CamaraDatos> = { pos: [0, 0, 0], yaw: 0, pitch: 0, alabeo: 0 };
   // última cámara dibujada (para que las pruebas sepan dónde cae un punto en pantalla)
   let camara: import('three').PerspectiveCamera | null = null;
   d.vista.alDibujar((cam) => { camara = cam; });
@@ -143,6 +171,13 @@ export function instalarCombate(d: DepsCombate) {
       soltarPuntero();
     } else if (juego.fase === 'jugando') bloquear();
     tienda.actualizar();
+    reflejarTienda();
+  }
+  /** Con la tienda abierta el HUD y los controles táctiles de debajo se ocultan (se transparentaban). */
+  function reflejarTienda(): void {
+    hud.ocultar = tienda.abierta;
+    if (tienda.abierta) hud.raiz.hidden = true;
+    document.documentElement.classList.toggle('tienda-abierta', tienda.abierta);
   }
   function comprar(id: ArticuloId): CompraPartida {
     const r = juego.comprar(id);
@@ -156,6 +191,8 @@ export function instalarCombate(d: DepsCombate) {
     juego.empezar(op);
     hud.limpiar();
     provisional.limpiar();
+    proyectiles.limpiar();
+    sacudida.limpiar();
     arma.limpiar();
     reptadores.limpiar();
     escupidores.limpiar();
@@ -199,6 +236,49 @@ export function instalarCombate(d: DepsCombate) {
 
   let faseAnterior: FaseJuego = juego.fase;
 
+  /** Impulsos de la sacudida: daño recibido y retroceso al disparar. Avanza el muelle. */
+  function sacudir(ev: readonly import('./juego').EventoJuego[], tiempo: number): void {
+    sacudida.activa = d.ajustes().sacudida;
+    for (const e of ev) {
+      if (e.tipo === 'jugador_herido') {
+        // la cámara se aparta del golpe
+        const l = aLocal([-e.direccion[0], -e.direccion[1], -e.direccion[2]], d.jugador.yaw);
+        sacudida.impulso(Math.min(1, 0.3 + e.cantidad / 30), l, 0.6);
+      } else if (e.tipo === 'disparo') {
+        sacudida.impulso(SACUDIDA_DISPARO[e.arma] ?? 0.03, [0, 0, 1], 0.15);
+      }
+    }
+    const dt = tSacudida === null ? 0 : Math.max(0, tiempo - tSacudida);
+    tSacudida = tiempo;
+    sacudida.paso(dt);
+  }
+
+  /**
+   * Flecha del borde: con 3 drones o menos por acabar en la oleada, hacia el más cercano de los que no
+   * se ven. `fy`: píxeles CSS por unidad de tangente en vertical.
+   */
+  function flechaDron(fy: number) {
+    const p = juego.partida;
+    if (!p || juego.fase !== 'jugando' || p.director.estado !== 'oleada') return null;
+    const vivos = p.gestor.vivos.filter((x) => x.estado !== 'morir' && x.estado !== 'inactivo');
+    if (vivos.length === 0 || vivos.length + p.director.pendientes > FLECHA_QUEDAN) return null;
+    const o = d.jugador.ojos, yaw = d.jugador.yaw, pitch = d.jugador.pitch;
+    const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const r = d.lienzo.getBoundingClientRect();
+    let mejor: ReturnType<typeof flechaBorde> = null;
+    let dMin = Infinity;
+    for (const x of vivos) {
+      const dx = x.centro[0] - o[0], dy = x.centro[1] - o[1], dz = x.centro[2] - o[2];
+      // a ejes de la cámara: primero el giro horizontal y luego el cabeceo
+      const x1 = dx * cy - dz * sy, z1 = dx * sy + dz * cy;
+      const cam: [number, number, number] = [x1, dy * cp + z1 * sp, -dy * sp + z1 * cp];
+      const f = flechaBorde(cam, fy, fy, r.width, r.height, 32, Math.min(96, r.height * 0.25));
+      const dist = Math.hypot(dx, dy, dz);
+      if (f && dist < dMin) { dMin = dist; mejor = { ...f, x: f.x + r.left, y: f.y + r.top }; }
+    }
+    return mejor;
+  }
+
   return {
     juego,
     provisional,
@@ -211,6 +291,10 @@ export function instalarCombate(d: DepsCombate) {
     colosos,
     /** Sombras, halos y chispas de todos los drones. */
     efectos,
+    /** Proyectiles del escupidor (glóbulo, estela, mancha y anillo del área). */
+    proyectiles,
+    /** Muelle de la sacudida de cámara. */
+    sacudida,
     /** Órdenes de combate (gatillo, recarga, arma). */
     controles: d.combate,
     /** Ayuda de puntería: factor de la velocidad de giro táctil. */
@@ -228,20 +312,70 @@ export function instalarCombate(d: DepsCombate) {
     dibujar(tiempo: number): void {
       const ev = juego.vaciarEventos();
       provisional.recibir(juego.partida, ev);
+      proyectiles.recibir(juego.partida, ev);
       arma.recibir(juego.partida, ev);
       reptadores.recibir(juego.partida, ev);
       escupidores.recibir(juego.partida, ev);
       colosos.recibir(juego.partida, ev);
+      sacudir(ev, tiempo);
+      const abierta = tienda.abierta;
+      tienda.actualizar();
+      reflejarTienda();
+      // Se cerró sola (se alejó o empezó la oleada): con ratón se recupera el puntero.
+      if (abierta && !tienda.abierta && juego.fase === 'jugando') bloquear();
+      hud.flecha(flechaDron(provisional.escalaMira));
       hud.actualizar(juego, ev, tiempo, provisional.escalaMira, d.jugador.vel > UMBRAL_MOVIENDOSE);
       if (juego.fase !== faseAnterior) {
         if (juego.fase === 'fin') { soltarPuntero(); d.combate.soltarTodo(); }
         faseAnterior = juego.fase;
       }
       pantallas.actualizar();
-      const abierta = tienda.abierta;
-      tienda.actualizar();
-      // Se cerró sola (se alejó o empezó la oleada): con ratón se recupera el puntero.
-      if (abierta && !tienda.abierta && juego.fase === 'jugando') bloquear();
+    },
+
+    /**
+     * Cámara que se dibuja: la de los ojos más la sacudida (desplazamiento y alabeo sobre el eje de
+     * visión). Orientación y mira de la simulación no cambian: el centro de la pantalla sigue siendo la mira.
+     */
+    camara(c: CamaraDatos): CamaraDatos {
+      const s = sacudida.desplazamiento;
+      const cy = Math.cos(c.yaw), sy = Math.sin(c.yaw);
+      // derecha = (cos, 0, -sin), arriba = (0, 1, 0), atrás = (sin, 0, cos)
+      camaraDibujada = {
+        pos: [c.pos[0] + cy * s.x + sy * s.z, c.pos[1] + s.y, c.pos[2] - sy * s.x + cy * s.z],
+        yaw: c.yaw, pitch: c.pitch, alabeo: (c.alabeo ?? 0) + s.alabeo,
+      };
+      return camaraDibujada;
+    },
+    /** Última cámara dibujada con su sacudida (pruebas). */
+    camaraDibujada: (): Required<CamaraDatos> => ({ ...camaraDibujada, pos: [...camaraDibujada.pos] as Vec3 }),
+
+    /**
+     * Prueba del reparto de apariciones: `n` drones de `tipo` con el director de la partida, el jugador
+     * en sitios y miradas al azar (con `semilla`). Devuelve la zona y el radio libre de cada una.
+     */
+    probarApariciones(tipo: TipoEnemigo, n: number, semilla: number): { zona: string; radioLibre: number; admite: boolean }[] {
+      const comp = { reptador: 0, escupidor: 0, coloso: 0 };
+      comp[tipo] = n;
+      const dir = new Director({
+        semilla, marcador: new Marcador(new AlmacenMemoria()), preparacion: 0,
+        oleadas: [{ composicion: comp, intervalo: 0.05, maxSimultaneo: 15, jefe: false, objetivoExterior: false, pausa: 20 }],
+      });
+      const puntos = juego.partida?.puntos ?? puntosAparicion(d.datos, new Rejilla(d.datos, { radio: 0.4, altura: 0.6 }));
+      const az = new Azar(semilla ^ 0x51);
+      const { min, max } = d.datos.limites;
+      const res: { zona: string; radioLibre: number; admite: boolean }[] = [];
+      for (let i = 0; i < 100 * n && res.length < n; i++) {
+        const pos: Vec3 = [az.entre(min[0] + 1, max[0] - 1), 0, az.entre(min[2] + 1, max[2] - 1)];
+        dir.paso(0.1, {
+          vivos: 0, jugador: { pos, yaw: az.entre(-Math.PI, Math.PI), vivo: true }, puntos,
+          aparecer: (_t, _p, zona) => {
+            const pt = puntos.find((x) => x.zona === zona)!;
+            res.push({ zona, radioLibre: pt.radioLibre ?? -1, admite: admiteTipo(pt, tipo) });
+            return true;
+          },
+        });
+      }
+      return res;
     },
 
     /** Como recién cargado: sin partida, jugador en el inicio, controles sueltos. */
@@ -253,6 +387,9 @@ export function instalarCombate(d: DepsCombate) {
       hud.limpiar();
       provisional.recibir(null, []);
       provisional.limpiar();
+      proyectiles.recibir(null, []);
+      proyectiles.limpiar();
+      sacudida.limpiar();
       arma.recibir(null, []);
       arma.limpiar();
       reptadores.recibir(null, []);
@@ -263,6 +400,7 @@ export function instalarCombate(d: DepsCombate) {
       colosos.limpiar();
       tienda.abierta = false;
       tienda.actualizar();
+      reflejarTienda();
       pantallas.actualizar();
     },
 
@@ -360,6 +498,8 @@ export function instalarCombate(d: DepsCombate) {
         tienda: { disponible: juego.tiendaDisponible, abierta: tienda.abierta, boton: !tienda.boton.hidden, saltar: !tienda.saltar.hidden },
         torretas: p?.torretas.lista.length ?? 0,
         avisoRecogida: hud.ultimaRecogida,
+        aviso: hud.textoAviso,
+        flecha: hud.flechaVisible,
         hud: !hud.raiz.hidden,
         pantalla,
       };

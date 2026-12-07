@@ -144,10 +144,11 @@ export class Partida {
     this.torretas = new Torretas(this.mundo, this.colaEconomia);
   }
 
-  /** La terminal vende entre oleadas (y en la preparación), con el jugador vivo. */
+  /** La terminal vende en la pausa entre oleadas (nunca antes de la primera), con el jugador vivo. */
   get tiendaEnHorario(): boolean {
-    const f = this.director.estado;
-    return (f === 'pausa' || f === 'preparacion') && this.jugador.vivo;
+    // Solo en la pausa tras una oleada: en la preparación de la primera aún no hay nada que comprar
+    // (sin créditos) y el botón distraía de lo que viene.
+    return this.director.estado === 'pausa' && this.director.numero >= 1 && this.jugador.vivo;
   }
 
   /** Se puede abrir la tienda ahora: entre oleadas y junto a una terminal. */

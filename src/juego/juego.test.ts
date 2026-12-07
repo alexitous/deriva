@@ -46,7 +46,7 @@ describe('juego', () => {
     expect(j.partida!.estado().cargador).toBe(44);
   });
 
-  it('la tienda solo se abre entre oleadas junto a la terminal y saltar la pausa lanza la oleada', () => {
+  it('la tienda solo se abre en la pausa tras una oleada junto a la terminal y saltar la pausa lanza la oleada', () => {
     const j = new Juego(nivel);
     const p = j.empezar();
     const c = new EntradaCombate();
@@ -54,16 +54,31 @@ describe('juego', () => {
     const junto: CuerpoJugador = { pos: [...t] as Vec3, ojos: [t[0], 1.65, t[2]], yaw: 0, pitch: 0, vel: 0 };
     j.paso(DT, cuerpo(), c);
     expect(j.tiendaDisponible).toBe(false);
+    // En la preparación de la oleada 1 no se ofrece, ni junto a la consola.
     j.paso(DT, junto, c);
-    expect(j.tiendaDisponible).toBe(true);
-    expect(j.comprar('municion')).toEqual({ ok: false, motivo: 'sin_creditos' });
-    expect(j.vaciarEventos().some((e) => e.tipo === 'compra_rechazada')).toBe(true);
+    expect(p.fase).toBe('preparacion');
+    expect(j.tiendaDisponible).toBe(false);
+    expect(j.comprar('municion')).toEqual({ ok: false, motivo: 'cerrada' });
     expect(j.pausaSaltable).toBe(true);
     expect(j.saltarPausa()).toBe(true);
     j.paso(DT, junto, c);
     expect(p.fase).toBe('oleada');
     expect(j.tiendaDisponible).toBe(false);
     expect(j.comprar('municion')).toEqual({ ok: false, motivo: 'cerrada' });
+    // Superada la oleada (se retiran sus drones a mano), en la pausa sí.
+    for (let i = 0; i < 60 * 180 && p.fase === 'oleada'; i++) {
+      for (const d of p.gestor.vivos) d.recibirDano(1e6, d.centro);
+      j.paso(DT, junto, c);
+    }
+    expect(p.fase).toBe('pausa');
+    expect(j.tiendaDisponible).toBe(true);
+    p.marcador.creditos = 0;
+    expect(j.comprar('municion').ok).toBe(false);
+    expect(j.pausaSaltable).toBe(true);
+    expect(j.saltarPausa()).toBe(true);
+    j.paso(DT, junto, c);
+    expect(p.fase).toBe('oleada');
+    expect(j.tiendaDisponible).toBe(false);
   });
 
   it('disparar gasta munición, R recarga y 1-2 cambian de arma', () => {

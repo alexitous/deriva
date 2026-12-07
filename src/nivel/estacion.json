@@ -1052,12 +1052,12 @@
     }
   },
   "apariciones": [
-    { "pos": [0.0, 0.0, -13.8], "zona": "esclusa_pasillo" },
-    { "pos": [0.3, 0.0, -12.0], "zona": "conducto_pasillo" },
-    { "pos": [3.0, 0.0, 2.0], "zona": "conducto_sureste" },
-    { "pos": [-2.95, 0.0, 1.55], "zona": "conducto_suroeste" },
-    { "pos": [2.85, 0.0, -1.2], "zona": "rejilla_este" },
-    { "pos": [-2.7, 0.0, -1.5], "zona": "rejilla_oeste" }
+    { "pos": [0.0, 0.0, -13.8], "zona": "esclusa_pasillo", "radioLibre": 1.109 },
+    { "pos": [0.3, 0.0, -12.0], "zona": "conducto_pasillo", "radioLibre": 0.909 },
+    { "pos": [3.0, 0.0, 2.0], "zona": "conducto_sureste", "radioLibre": 0.96 },
+    { "pos": [-2.95, 0.0, 1.55], "zona": "conducto_suroeste", "radioLibre": 0.756 },
+    { "pos": [2.85, 0.0, -1.2], "zona": "rejilla_este", "radioLibre": 0.81 },
+    { "pos": [-2.7, 0.0, -1.5], "zona": "rejilla_oeste", "radioLibre": 0.67 }
   ],
   "terminales": [
     { "pos": [-0.3, 0.0, -0.2], "nombre": "consola_central" },

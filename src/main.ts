@@ -93,7 +93,8 @@ function avanzar(dt: number): void {
 
 function dibujar(): void {
   combateJuego.dibujar(tiempo);
-  vista.render({ pos: jugador.ojos, yaw: jugador.yaw, pitch: jugador.pitch }, tiempo);
+  // La sacudida solo mueve la cámara dibujada; la mira de la simulación sigue con yaw y pitch del jugador.
+  vista.render(combateJuego.camara({ pos: jugador.ojos, yaw: jugador.yaw, pitch: jugador.pitch }), tiempo);
 }
 
 // Linterna: tecla F o botón en pantalla.
