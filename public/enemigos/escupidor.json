@@ -1,0 +1,872 @@
+{
+  "version": 1,
+  "nombre": "Escupidor KS-12",
+  "modelo": "escupidor.glb",
+  "notas": "Metros a escala real (no hay que escalarlo: ya mide lo que la tabla de la simulación). Ejes del juego: mira hacia -z, arriba +y, origen en el suelo bajo el centro del cuerpo. Cada parte es un nodo del GLB con su origen en la articulación y sin rotación en reposo, así que los ejes de giro valen igual en el espacio local del nodo (quaternion.setFromAxisAngle(eje, ángulo)). Ángulo positivo según la regla de la mano derecha; en fémur y tibia el eje de bisagra está elegido para que positivo = levantar. Pivotes relativos al padre; *_modelo y las posiciones de patas y puntos están en el espacio del nodo raíz. El punto `boca` está en el nodo canon: su posición y su `dir` (local del cañón) giran con torreta y cañón; en reposo sale a 0,70 m. Material único \"escupidor\" (flipY = false, UV0): orm = R oclusión, G rugosidad, B metal; normales OpenGL con tangentes en el GLB; emisivo en sRGB, emisión lineal = textura × intensidad_emisiva. Patas: 0 delantera izquierda, 1 delantera derecha, 2 trasera izquierda, 3 trasera derecha.",
+  "dimensiones": {
+    "largo": 0.61,
+    "ancho": 0.602,
+    "alto": 0.891,
+    "radio_planta": 0.392,
+    "radio_simulacion": 0.4,
+    "altura_simulacion": 0.9,
+    "altura_cuerpo": 0.53,
+    "altura_boca": 0.7
+  },
+  "caja": {
+    "min": [
+      -0.3012,
+      0.0,
+      -0.346
+    ],
+    "max": [
+      0.3012,
+      0.8908,
+      0.2636
+    ]
+  },
+  "triangulos": {
+    "cuerpo": 3552,
+    "torreta": 2492,
+    "canon": 1391,
+    "deposito": 824,
+    "deposito_liquido": 84,
+    "testigo": 92,
+    "pata0_coxa": 284,
+    "pata0_femur": 308,
+    "pata0_tibia": 624,
+    "pata1_coxa": 284,
+    "pata1_femur": 308,
+    "pata1_tibia": 624,
+    "pata2_coxa": 284,
+    "pata2_femur": 308,
+    "pata2_tibia": 624,
+    "pata3_coxa": 284,
+    "pata3_femur": 308,
+    "pata3_tibia": 624,
+    "total": 13299
+  },
+  "mallas": 18,
+  "partes": {
+    "cuerpo": {
+      "nodo": "cuerpo",
+      "padre": "escupidor",
+      "pivote": [
+        0.0,
+        0.53,
+        -0.0
+      ],
+      "pivote_modelo": [
+        0.0,
+        0.53,
+        -0.0
+      ],
+      "nota": "balanceo y cabeceo del cuerpo: girar o desplazar este nodo (patas y torreta cuelgan de él)"
+    },
+    "torreta": {
+      "nodo": "torreta",
+      "padre": "cuerpo",
+      "pivote": [
+        0.0,
+        0.077,
+        -0.02
+      ],
+      "pivote_modelo": [
+        0.0,
+        0.607,
+        -0.02
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -90,
+          90
+        ]
+      },
+      "nota": "guiñada positiva = gira a su izquierda. Lleva el ojo, el cañón y el depósito. Con el cañón por debajo de -5° no pasar de ±35° de guiñada (la caña rozaría las rodillas delanteras)."
+    },
+    "canon": {
+      "nodo": "canon",
+      "padre": "torreta",
+      "pivote": [
+        0.0,
+        0.093,
+        -0.105
+      ],
+      "pivote_modelo": [
+        0.0,
+        0.7,
+        -0.125
+      ],
+      "ejes": {
+        "cabeceo": [
+          1,
+          0,
+          0
+        ]
+      },
+      "rango_grados": {
+        "cabeceo": [
+          -20,
+          35
+        ]
+      },
+      "retroceso": {
+        "eje": [
+          0,
+          0,
+          1
+        ],
+        "distancia": 0.028,
+        "ida_s": 0.05,
+        "vuelta_s": 0.3
+      },
+      "nota": "cabeceo positivo = la boca sube (para la parábola). Retroceso: trasladar el nodo a lo largo de su eje local +z (hacia atrás) la distancia indicada y volver; la rótula se mete en la torreta."
+    },
+    "deposito": {
+      "nodo": "deposito",
+      "padre": "torreta",
+      "pivote": [
+        0.0,
+        0.021,
+        0.197
+      ],
+      "pivote_modelo": [
+        0.0,
+        0.628,
+        0.177
+      ],
+      "nota": "jaula, tapas y placa del depósito (fija a la torreta). Para el pulso al disparar, modular la emisión de deposito_liquido; este nodo se puede escalar un 3-5 % a la vez."
+    },
+    "deposito_liquido": {
+      "nodo": "deposito_liquido",
+      "padre": "deposito",
+      "pivote": [
+        0.0,
+        0.024,
+        -0.0
+      ],
+      "pivote_modelo": [
+        0.0,
+        0.652,
+        0.177
+      ],
+      "escala_vaciado": {
+        "eje": [
+          0,
+          1,
+          0
+        ],
+        "lleno": 1.0,
+        "vacio": 0.08
+      },
+      "nota": "tubo de sellante ámbar (emisivo). Pivote en el fondo del tubo: escalar su y entre 1 (lleno) y ~0,08 (vacío) baja el nivel; la tapa superior hace de menisco."
+    },
+    "testigo": {
+      "nodo": "testigo",
+      "padre": "cuerpo",
+      "pivote": [
+        0.088,
+        0.073,
+        0.16
+      ],
+      "pivote_modelo": [
+        0.088,
+        0.603,
+        0.16
+      ],
+      "nota": "domo ámbar del lomo; el juego lo hace parpadear modulando la emisión de este nodo"
+    },
+    "pata0_coxa": {
+      "nodo": "pata0_coxa",
+      "padre": "cuerpo",
+      "pivote": [
+        -0.115,
+        -0.03,
+        -0.105
+      ],
+      "pivote_modelo": [
+        -0.115,
+        0.5,
+        -0.105
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -30,
+          30
+        ]
+      }
+    },
+    "pata0_femur": {
+      "nodo": "pata0_femur",
+      "padre": "pata0_coxa",
+      "pivote": [
+        -0.0421,
+        0.0,
+        -0.0354
+      ],
+      "pivote_modelo": [
+        -0.1571,
+        0.5,
+        -0.1404
+      ],
+      "ejes": {
+        "bisagra": [
+          0.6428,
+          -0.0,
+          -0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -40,
+          45
+        ]
+      }
+    },
+    "pata0_tibia": {
+      "nodo": "pata0_tibia",
+      "padre": "pata0_femur",
+      "pivote": [
+        -0.0804,
+        0.1,
+        -0.0675
+      ],
+      "pivote_modelo": [
+        -0.2376,
+        0.6,
+        -0.2078
+      ],
+      "ejes": {
+        "bisagra": [
+          0.6428,
+          -0.0,
+          -0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -30,
+          40
+        ]
+      }
+    },
+    "pata1_coxa": {
+      "nodo": "pata1_coxa",
+      "padre": "cuerpo",
+      "pivote": [
+        0.115,
+        -0.03,
+        -0.105
+      ],
+      "pivote_modelo": [
+        0.115,
+        0.5,
+        -0.105
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -30,
+          30
+        ]
+      }
+    },
+    "pata1_femur": {
+      "nodo": "pata1_femur",
+      "padre": "pata1_coxa",
+      "pivote": [
+        0.0421,
+        0.0,
+        -0.0354
+      ],
+      "pivote_modelo": [
+        0.1571,
+        0.5,
+        -0.1404
+      ],
+      "ejes": {
+        "bisagra": [
+          0.6428,
+          0.0,
+          0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -40,
+          45
+        ]
+      }
+    },
+    "pata1_tibia": {
+      "nodo": "pata1_tibia",
+      "padre": "pata1_femur",
+      "pivote": [
+        0.0804,
+        0.1,
+        -0.0675
+      ],
+      "pivote_modelo": [
+        0.2376,
+        0.6,
+        -0.2078
+      ],
+      "ejes": {
+        "bisagra": [
+          0.6428,
+          0.0,
+          0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -30,
+          40
+        ]
+      }
+    },
+    "pata2_coxa": {
+      "nodo": "pata2_coxa",
+      "padre": "cuerpo",
+      "pivote": [
+        -0.115,
+        -0.03,
+        0.105
+      ],
+      "pivote_modelo": [
+        -0.115,
+        0.5,
+        0.105
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -30,
+          30
+        ]
+      }
+    },
+    "pata2_femur": {
+      "nodo": "pata2_femur",
+      "padre": "pata2_coxa",
+      "pivote": [
+        -0.0421,
+        0.0,
+        0.0354
+      ],
+      "pivote_modelo": [
+        -0.1571,
+        0.5,
+        0.1404
+      ],
+      "ejes": {
+        "bisagra": [
+          -0.6428,
+          0.0,
+          -0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -40,
+          45
+        ]
+      }
+    },
+    "pata2_tibia": {
+      "nodo": "pata2_tibia",
+      "padre": "pata2_femur",
+      "pivote": [
+        -0.0804,
+        0.1,
+        0.0675
+      ],
+      "pivote_modelo": [
+        -0.2376,
+        0.6,
+        0.2078
+      ],
+      "ejes": {
+        "bisagra": [
+          -0.6428,
+          0.0,
+          -0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -30,
+          40
+        ]
+      }
+    },
+    "pata3_coxa": {
+      "nodo": "pata3_coxa",
+      "padre": "cuerpo",
+      "pivote": [
+        0.115,
+        -0.03,
+        0.105
+      ],
+      "pivote_modelo": [
+        0.115,
+        0.5,
+        0.105
+      ],
+      "ejes": {
+        "guinada": [
+          0,
+          1,
+          0
+        ]
+      },
+      "rango_grados": {
+        "guinada": [
+          -30,
+          30
+        ]
+      }
+    },
+    "pata3_femur": {
+      "nodo": "pata3_femur",
+      "padre": "pata3_coxa",
+      "pivote": [
+        0.0421,
+        0.0,
+        0.0354
+      ],
+      "pivote_modelo": [
+        0.1571,
+        0.5,
+        0.1404
+      ],
+      "ejes": {
+        "bisagra": [
+          -0.6428,
+          0.0,
+          0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -40,
+          45
+        ]
+      }
+    },
+    "pata3_tibia": {
+      "nodo": "pata3_tibia",
+      "padre": "pata3_femur",
+      "pivote": [
+        0.0804,
+        0.1,
+        0.0675
+      ],
+      "pivote_modelo": [
+        0.2376,
+        0.6,
+        0.2078
+      ],
+      "ejes": {
+        "bisagra": [
+          -0.6428,
+          0.0,
+          0.766
+        ]
+      },
+      "rango_grados": {
+        "bisagra": [
+          -30,
+          40
+        ]
+      }
+    }
+  },
+  "patas": [
+    {
+      "indice": 0,
+      "lado": "izquierda",
+      "fila": "delantera",
+      "nodos": [
+        "pata0_coxa",
+        "pata0_femur",
+        "pata0_tibia"
+      ],
+      "longitudes": {
+        "coxa": 0.055,
+        "femur": 0.145,
+        "tibia": 0.6025
+      },
+      "eje_coxa": [
+        -0.115,
+        0.5,
+        -0.105
+      ],
+      "bisagra_cadera": [
+        -0.1571,
+        0.5,
+        -0.1404
+      ],
+      "rodilla": [
+        -0.2376,
+        0.6,
+        -0.2078
+      ],
+      "pie_reposo": [
+        -0.2797,
+        0.0,
+        -0.2432
+      ],
+      "direccion": [
+        -0.766,
+        0.0,
+        -0.6428
+      ],
+      "eje_bisagra": [
+        0.6428,
+        -0.0,
+        -0.766
+      ],
+      "angulos_reposo_grados": {
+        "femur": 43.6,
+        "tibia": -84.8
+      }
+    },
+    {
+      "indice": 1,
+      "lado": "derecha",
+      "fila": "delantera",
+      "nodos": [
+        "pata1_coxa",
+        "pata1_femur",
+        "pata1_tibia"
+      ],
+      "longitudes": {
+        "coxa": 0.055,
+        "femur": 0.145,
+        "tibia": 0.6025
+      },
+      "eje_coxa": [
+        0.115,
+        0.5,
+        -0.105
+      ],
+      "bisagra_cadera": [
+        0.1571,
+        0.5,
+        -0.1404
+      ],
+      "rodilla": [
+        0.2376,
+        0.6,
+        -0.2078
+      ],
+      "pie_reposo": [
+        0.2797,
+        0.0,
+        -0.2432
+      ],
+      "direccion": [
+        0.766,
+        0.0,
+        -0.6428
+      ],
+      "eje_bisagra": [
+        0.6428,
+        0.0,
+        0.766
+      ],
+      "angulos_reposo_grados": {
+        "femur": 43.6,
+        "tibia": -84.8
+      }
+    },
+    {
+      "indice": 2,
+      "lado": "izquierda",
+      "fila": "trasera",
+      "nodos": [
+        "pata2_coxa",
+        "pata2_femur",
+        "pata2_tibia"
+      ],
+      "longitudes": {
+        "coxa": 0.055,
+        "femur": 0.145,
+        "tibia": 0.6025
+      },
+      "eje_coxa": [
+        -0.115,
+        0.5,
+        0.105
+      ],
+      "bisagra_cadera": [
+        -0.1571,
+        0.5,
+        0.1404
+      ],
+      "rodilla": [
+        -0.2376,
+        0.6,
+        0.2078
+      ],
+      "pie_reposo": [
+        -0.2797,
+        0.0,
+        0.2432
+      ],
+      "direccion": [
+        -0.766,
+        0.0,
+        0.6428
+      ],
+      "eje_bisagra": [
+        -0.6428,
+        0.0,
+        -0.766
+      ],
+      "angulos_reposo_grados": {
+        "femur": 43.6,
+        "tibia": -84.8
+      }
+    },
+    {
+      "indice": 3,
+      "lado": "derecha",
+      "fila": "trasera",
+      "nodos": [
+        "pata3_coxa",
+        "pata3_femur",
+        "pata3_tibia"
+      ],
+      "longitudes": {
+        "coxa": 0.055,
+        "femur": 0.145,
+        "tibia": 0.6025
+      },
+      "eje_coxa": [
+        0.115,
+        0.5,
+        0.105
+      ],
+      "bisagra_cadera": [
+        0.1571,
+        0.5,
+        0.1404
+      ],
+      "rodilla": [
+        0.2376,
+        0.6,
+        0.2078
+      ],
+      "pie_reposo": [
+        0.2797,
+        0.0,
+        0.2432
+      ],
+      "direccion": [
+        0.766,
+        0.0,
+        0.6428
+      ],
+      "eje_bisagra": [
+        -0.6428,
+        0.0,
+        0.766
+      ],
+      "angulos_reposo_grados": {
+        "femur": 43.6,
+        "tibia": -84.8
+      }
+    }
+  ],
+  "puntos": {
+    "ojo": {
+      "nodo": "ojo",
+      "padre": "torreta",
+      "pos": [
+        -0.084,
+        0.115,
+        -0.1595
+      ],
+      "pos_modelo": [
+        -0.084,
+        0.722,
+        -0.1795
+      ]
+    },
+    "boca": {
+      "nodo": "boca",
+      "padre": "canon",
+      "pos": [
+        0.0,
+        0.0,
+        -0.221
+      ],
+      "pos_modelo": [
+        0.0,
+        0.7,
+        -0.346
+      ],
+      "dir": [
+        0.0,
+        0.0,
+        -1.0
+      ],
+      "radio_anima": 0.0215
+    },
+    "deposito_luz": {
+      "nodo": "deposito_luz",
+      "padre": "deposito",
+      "pos": [
+        0.0,
+        0.12,
+        -0.0
+      ],
+      "pos_modelo": [
+        0.0,
+        0.748,
+        0.177
+      ]
+    },
+    "testigo_luz": {
+      "nodo": "testigo_luz",
+      "padre": "testigo",
+      "pos": [
+        0.0,
+        0.012,
+        -0.0
+      ],
+      "pos_modelo": [
+        0.088,
+        0.615,
+        0.16
+      ]
+    },
+    "pata0_pie": {
+      "nodo": "pata0_pie",
+      "padre": "pata0_tibia",
+      "pos": [
+        -0.0421,
+        -0.6,
+        -0.0354
+      ],
+      "pos_modelo": [
+        -0.2797,
+        0.0,
+        -0.2432
+      ]
+    },
+    "pata1_pie": {
+      "nodo": "pata1_pie",
+      "padre": "pata1_tibia",
+      "pos": [
+        0.0421,
+        -0.6,
+        -0.0354
+      ],
+      "pos_modelo": [
+        0.2797,
+        0.0,
+        -0.2432
+      ]
+    },
+    "pata2_pie": {
+      "nodo": "pata2_pie",
+      "padre": "pata2_tibia",
+      "pos": [
+        -0.0421,
+        -0.6,
+        0.0354
+      ],
+      "pos_modelo": [
+        -0.2797,
+        0.0,
+        0.2432
+      ]
+    },
+    "pata3_pie": {
+      "nodo": "pata3_pie",
+      "padre": "pata3_tibia",
+      "pos": [
+        0.0421,
+        -0.6,
+        0.0354
+      ],
+      "pos_modelo": [
+        0.2797,
+        0.0,
+        0.2432
+      ]
+    }
+  },
+  "materiales": {
+    "escupidor": {
+      "color": "tex/escupidor_col.webp",
+      "normal": "tex/escupidor_nor.webp",
+      "orm": "tex/escupidor_orm.webp",
+      "emisivo": "tex/escupidor_emi.webp",
+      "canales_orm": {
+        "r": "oclusion",
+        "g": "rugosidad",
+        "b": "metal"
+      },
+      "intensidad_emisiva": 3.0,
+      "tam_color": 2048,
+      "tam_normal": 1024,
+      "emisores": {
+        "ojo": [
+          1.0,
+          0.012,
+          0.006
+        ],
+        "sensores": [
+          0.45,
+          0.006,
+          0.003
+        ],
+        "testigo": [
+          1.0,
+          0.3,
+          0.015
+        ],
+        "deposito": [
+          0.46,
+          0.105,
+          0.004
+        ],
+        "sellante": [
+          0.62,
+          0.06,
+          0.003
+        ]
+      }
+    }
+  }
+}
