@@ -1,7 +1,13 @@
 // Reptadores con el modelo real: 23 `InstancedMesh` (una por parte del dron) con las matrices
 // calculadas en CPU desde la jerarquía, marcha procedural con IK, estados animados, ojo y testigo
-// por instancia, sombras de contacto, halos, chispas y una luz roja compartida (solo en alto).
+// por instancia, sombras de contacto, halos, chispas y el resplandor rojo del ojo más cercano (solo
+// en alto, en la luz puntual que comparte con el fogonazo: ver `arma/luzCompartida.ts`).
 // Lee la simulación (drones y eventos) y nunca la modifica.
+//
+// LOD: con el modelo completo solo se dibujan los `CERCANOS` drones más próximos a menos de
+// `DIST_LOD`; los demás usan una versión simplificada en la carga (`lod.ts`) con las 23 partes
+// fundidas en una sola malla instanciada, cuyas matrices por parte salen de una textura. Así el
+// nivel lejano cuesta una llamada de dibujo, no 23 (dos niveles de 23 partes no caben en las 100).
 
 import * as THREE from 'three';
 import type { DatosNivel, Vec3 } from '../../nivel/tipos';
@@ -20,6 +26,9 @@ import { Esqueleto, type AngulosPatas } from './esqueleto';
 import { excursionMaxima, prepararPatas, resolverPata, type Pata, type V3 } from './ik';
 import { Marcha } from './marcha';
 import { crearUniformes, materialReptador, type UniformesReptador } from './material';
+import { crearLod, LOD_POR_DEFECTO } from './lod';
+import { luzCompartida, type LuzCompartida } from '../arma/luzCompartida';
+import { sondasRecortadas } from '../arma/sondasRecortadas';
 import { Chispas, Halos, Manchas } from './efectos';
 import {
   brilloOjo, DURACION_GOLPE, DURACION_MUERTE, MUERTE, PATA_ENCOGIDA, poseAparicion, poseAturdido, poseCarga,
@@ -37,6 +46,14 @@ const AGAZAPE = 0.01;
 /** El neutro de cada pie, más abierto que el reposo: más palanca para la coxa y más zancada. */
 const ABRIR_PIES = 0.06;
 const GRAD = Math.PI / 180;
+/** Drones que pueden ir con el modelo completo (los más cercanos) y distancia máxima para ello (m). */
+export const CERCANOS = 4;
+export const DIST_LOD = 5;
+/** Partes del dron (filas de la textura de matrices: 4 téxeles por parte). */
+const PARTES = 23;
+/** Luz roja del ojo: color y alcance (m). */
+const COLOR_OJO = new THREE.Color(0xff1a08);
+const ALCANCE_OJO = 3.2;
 
 interface Visual {
   id: number;
@@ -97,6 +114,10 @@ export interface EstadoReptadores {
   ms: number;
   msMedia: number;
   luzRoja: { activa: boolean; intensidad: number };
+  /** Niveles de detalle: drones con el modelo completo y con el simplificado en el último fotograma. */
+  lod: { listo: boolean; cerca: number; lejos: number; triangulosCompleto: number; triangulosSimple: number; llamadasSimple: number };
+  /** Triángulos de los drones mandados a la GPU en el último fotograma. */
+  triangulosDibujados: number;
   reflejos: boolean;
   bytes: number;
   triangulos: number;
@@ -122,7 +143,21 @@ export class VistaReptadores {
   private readonly manchas = new Manchas(CAPACIDAD);
   private readonly halos = new Halos(CAPACIDAD);
   private readonly chispas = new Chispas(240, new Azar(0x5ba7));
-  private readonly luzRoja = new THREE.PointLight(0xff1a08, 0, 3.2, 2);
+  private readonly compartida: LuzCompartida;
+  private intensidadRoja = 0;
+  // LOD: malla única de los drones lejanos, sus atributos por instancia y la textura de matrices
+  private mallaLod: THREE.InstancedMesh | null = null;
+  private materialLod: THREE.MeshStandardMaterial | null = null;
+  private texMatrices: THREE.DataTexture | null = null;
+  private lodLuzA: THREE.InstancedBufferAttribute | null = null;
+  private lodLuzT: THREE.InstancedBufferAttribute | null = null;
+  private lodDestello: THREE.InstancedBufferAttribute | null = null;
+  private triangulosLod = 0;
+  private cuentaLod = { cerca: 0, lejos: 0 };
+  private nivelPreparado: unknown = null;
+  private recortadas: (THREE.Texture | null)[] = [];
+  private readonly cercanos = new Set<Visual>();
+  private readonly candidatos: { vis: Visual; d: number }[] = [];
   private readonly visuales = new Map<number, Visual>();
   private pendientes: EventoPartida[] = [];
   private partida: Partida | null = null;
@@ -156,8 +191,8 @@ export class VistaReptadores {
 
   constructor(private readonly vista: Vista, private readonly nivel: DatosNivel) {
     this.grupo.name = 'reptadores';
-    this.luzRoja.name = 'luz_reptador';
     this.grupo.add(this.manchas.malla, this.halos.malla, this.chispas.puntos);
+    this.compartida = luzCompartida(vista);
   }
 
   get cargado(): boolean {
@@ -174,6 +209,7 @@ export class VistaReptadores {
     try {
       const r = await cargarReptador(base, this.vista.gl);
       this.montar(r.datos, r.escena, r.texturas);
+      await this.montarLod(r.datos, r.escena, r.texturas);
       this.bytes = r.bytes;
       this.prepararLuz();
       this.aplicarCalidad(true);
@@ -241,9 +277,62 @@ export class VistaReptadores {
     this.datos = datos;
   }
 
+  /** Versión simplificada de las 23 partes fundida en una malla, con su material y su textura de matrices. */
+  private async montarLod(datos: DatosReptador, escena: THREE.Group, tex: Parameters<typeof materialReptador>[1]): Promise<void> {
+    const esq = this.esqueleto!;
+    const geos = esq.partes.map((p) => (escena.getObjectByName(p.nombre) as THREE.Mesh).geometry);
+    const lod = await crearLod(geos, LOD_POR_DEFECTO);
+    const g = lod.geometria;
+    const nuevo = (tam: number, valor: number[]) => {
+      const a = new THREE.InstancedBufferAttribute(new Float32Array(CAPACIDAD * tam), tam);
+      for (let i = 0; i < CAPACIDAD; i++) for (let k = 0; k < tam; k++) a.array[i * tam + k] = valor[k];
+      a.setUsage(THREE.DynamicDrawUsage);
+      return a;
+    };
+    this.lodLuzA = nuevo(4, [1, 1, 1, 1]);
+    this.lodLuzT = nuevo(4, [1, 1, 1, 1]);
+    this.lodDestello = nuevo(1, [0]);
+    g.setAttribute('aLuz', this.lodLuzA);
+    g.setAttribute('aLuzT', this.lodLuzT);
+    g.setAttribute('aDestello', this.lodDestello);
+    const t = new THREE.DataTexture(new Float32Array(PARTES * 4 * CAPACIDAD * 4), PARTES * 4, CAPACIDAD, THREE.RGBAFormat, THREE.FloatType);
+    t.magFilter = t.minFilter = THREE.NearestFilter;
+    t.generateMipmaps = false;
+    t.needsUpdate = true;
+    this.texMatrices = t;
+    this.uniformes.uMatrices.value = t;
+    const testigo = esq.partes.findIndex((p) => p.tipo === 'testigo');
+    const mat = materialReptador(datos, tex, this.uniformes, { lod: true, testigo });
+    const m = new THREE.InstancedMesh(g, mat, CAPACIDAD);
+    m.frustumCulled = false;
+    m.count = 0;
+    m.visible = false;
+    m.name = 'reptador_lod';
+    this.grupo.add(m);
+    this.mallaLod = m;
+    this.materialLod = mat;
+    this.triangulosLod = lod.despues;
+  }
+
+  /** Mapa de reflejos de la sonda `i`: el recortado de las referencias, o el del nivel mientras tanto. */
+  private mapaSonda(i: number): THREE.Texture | null {
+    return this.recortadas[i] ?? this.vista.nivelCargado?.sondas[i]?.mapa ?? null;
+  }
+
+  private ponerEntorno(mapa: THREE.Texture | null): void {
+    for (const m of [this.material, this.materialLod]) if (m) m.envMap = mapa;
+  }
+
   /** Luminarias de techo y zonas de las sondas para la luz aproximada de cada dron. */
   private prepararLuz(): void {
     const n = this.vista.nivelCargado;
+    this.nivelPreparado = n;
+    if (n) {
+      sondasRecortadas(this.nivel, import.meta.env.BASE_URL + 'nivel/', this.vista.gl).then((t) => {
+        this.recortadas = t;
+        this.aplicarCalidad(true);
+      }, (e) => console.error('Reptadores: sin sondas recortadas', e));
+    }
     this.luces = this.nivel.luces.filter((l) => l.tipo === 'techo').map((l) => ({ pos: l.pos, color: l.color }));
     this.cajas = n?.sondas.map((s) => s.caja) ?? [];
     this.zonaLuces = this.luces.map((l) => zonaDe(l.pos[0], l.pos[2], this.cajas));
@@ -258,20 +347,23 @@ export class VistaReptadores {
   private aplicarCalidad(forzar: boolean): void {
     if (!this.material) return;
     const bajo = this.vista.calidad() === 'bajo';
-    const alto = this.vista.calidad() === 'alto';
-    const luzAntes = this.luzRoja.parent !== null;
-    if (alto && !luzAntes) this.vista.anadir(this.luzRoja);
-    if (!alto && luzAntes) this.luzRoja.removeFromParent();
-    const cambiaLuz = luzAntes !== alto;
-    if (bajo === this.bajo && !forzar && !cambiaLuz) return;
+    if (bajo === this.bajo && !forzar) return;
     this.bajo = bajo;
-    const sondas = this.vista.nivelCargado?.sondas ?? [];
-    this.material.envMap = !bajo ? sondas[Math.max(0, this.sonda)]?.mapa ?? null : null;
+    this.ponerEntorno(!bajo ? this.mapaSonda(Math.max(0, this.sonda)) : null);
     // Sin reflejos el metal se vería negro: en bajo, menos metal y una luz ambiente.
-    this.material.metalness = bajo || !this.material.envMap ? 0.45 : 1;
-    this.uniformes.uAmbiente.value.setRGB(0.05, 0.055, 0.06).multiplyScalar(bajo || !this.material.envMap ? 1 : 0);
-    this.material.needsUpdate = true;
+    const sinMapa = bajo || !this.material.envMap;
+    for (const m of [this.material, this.materialLod]) {
+      if (!m) continue;
+      m.metalness = sinMapa ? 0.45 : 1;
+      m.needsUpdate = true;
+    }
+    this.uniformes.uAmbiente.value.setRGB(0.05, 0.055, 0.06).multiplyScalar(sinMapa ? 1 : 0);
+    // compila también los programas de las mallas aún ocultas (sin drones), para no dar un tirón
+    // con el primer dron que aparezca cerca o lejos
+    const ocultas = [...this.mallas, this.mallaLod].filter((m): m is THREE.InstancedMesh => !!m && !m.visible);
+    for (const m of ocultas) m.visible = true;
     this.vista.precompilar();
+    for (const m of ocultas) m.visible = false;
   }
 
   // ───────────────────────────── eventos ─────────────────────────────
@@ -350,6 +442,11 @@ export class VistaReptadores {
     this.tAnterior = tiempo;
     this.tiempo = tiempo;
     if (!this.esqueleto || !this.datos) return;
+    // el modelo puede cargar antes que el nivel: la luz de la zona se prepara cuando llega
+    if (this.vista.nivelCargado !== this.nivelPreparado) {
+      this.prepararLuz();
+      this.aplicarCalidad(true);
+    }
     this.aplicarCalidad(false);
     this.procesar();
     this.sincronizar();
@@ -366,18 +463,44 @@ export class VistaReptadores {
     const ojoCol = this.datos.materiales.reptador.emisores.ojo;
     cam.updateMatrixWorld();
     this.frustum.setFromProjectionMatrix(this.mInv.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse));
+    // Modelo completo para los CERCANOS más próximos en cuadro a menos de DIST_LOD (con la posición
+    // del fotograma anterior: un fotograma de retraso no se nota); el resto, el simplificado.
+    this.cercanos.clear();
+    this.candidatos.length = 0;
+    for (const vis of this.visuales.values()) {
+      this.esfera.center.set(vis.raiz.x, vis.raiz.y + 0.25 * ESCALA, vis.raiz.z);
+      if (!this.frustum.intersectsSphere(this.esfera)) continue;
+      const d = this.esfera.center.distanceTo(cam.position);
+      if (d < DIST_LOD || !this.mallaLod) this.candidatos.push({ vis, d });
+    }
+    this.candidatos.sort((a, b) => a.d - b.d);
+    const maxCerca = this.mallaLod ? CERCANOS : CAPACIDAD;
+    for (let k = 0; k < this.candidatos.length && k < maxCerca; k++) this.cercanos.add(this.candidatos[k].vis);
+    let iLod = 0;
+    const tm = this.texMatrices?.image.data as Float32Array | undefined;
     for (const vis of this.visuales.values()) {
       this.animar(vis, dt, cam, st);
       if (vis.muerte === null && this.v.copy(vis.ojoPos).distanceTo(cam.position) < dCerca) { dCerca = this.v.distanceTo(cam.position); cercano = vis; }
       // fuera de cuadro no se dibuja (se sigue animando)
       this.esfera.center.set(vis.raiz.x, vis.raiz.y + 0.25 * ESCALA, vis.raiz.z);
-      if (i >= CAPACIDAD || !this.frustum.intersectsSphere(this.esfera)) continue;
-      // instancia i
-      for (let j = 0; j < this.mallas.length; j++) this.mallas[j].setMatrixAt(i, this.mats[j]);
+      if (i + iLod >= CAPACIDAD || !this.frustum.intersectsSphere(this.esfera)) continue;
       const tn = vis.tinte;
-      this.luzA!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.ojo);
-      this.luzT!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.testigo);
-      this.destelloAttr!.setX(i, vis.destello);
+      if (this.cercanos.has(vis) || !this.mallaLod || !tm) {
+        // instancia i del modelo completo
+        for (let j = 0; j < this.mallas.length; j++) this.mallas[j].setMatrixAt(i, this.mats[j]);
+        this.luzA!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.ojo);
+        this.luzT!.setXYZW(i, tn.r, tn.g, tn.b, vis.pose.testigo);
+        this.destelloAttr!.setX(i, vis.destello);
+        i++;
+      } else {
+        // fila iLod de la textura: las matrices de las 23 partes
+        const base = iLod * PARTES * 16;
+        for (let j = 0; j < PARTES; j++) tm.set(this.mats[j].elements, base + j * 16);
+        this.lodLuzA!.setXYZW(iLod, tn.r, tn.g, tn.b, vis.pose.ojo);
+        this.lodLuzT!.setXYZW(iLod, tn.r, tn.g, tn.b, vis.pose.testigo);
+        this.lodDestello!.setX(iLod, vis.destello);
+        iLod++;
+      }
       // sombra de contacto (se encoge al hundirse el cadáver)
       const hund = vis.muerte ? limitar((tiempo - vis.muerte.t0 - MUERTE.caida - MUERTE.quieto) / MUERTE.hundir, 0, 1) : 0;
       this.manchas.poner(vis.raiz.x, vis.raiz.y, vis.raiz.z, 0.36 * ESCALA * (1 - hund));
@@ -387,9 +510,19 @@ export class VistaReptadores {
       const cara = vis.ojoDir.dot(this.v.divideScalar(Math.max(dist, 1e-4)));
       const f = THREE.MathUtils.smoothstep(cara, -0.15, 0.6) * vis.pose.ojo * this.factorHalo;
       this.halos.poner(vis.ojoPos, ojoCol[0] * f, ojoCol[1] * f + 0.004 * f, ojoCol[2] * f, 0.035 * ESCALA);
-      i++;
     }
-    this.enCuadro = i;
+    this.enCuadro = i + iLod;
+    this.cuentaLod = { cerca: i, lejos: iLod };
+    if (this.mallaLod) {
+      this.mallaLod.count = iLod;
+      this.mallaLod.visible = iLod > 0;
+      if (iLod > 0) {
+        this.texMatrices!.needsUpdate = true;
+        this.lodLuzA!.needsUpdate = true;
+        this.lodLuzT!.needsUpdate = true;
+        this.lodDestello!.needsUpdate = true;
+      }
+    }
     for (const m of this.mallas) {
       m.count = i;
       m.visible = i > 0;
@@ -403,14 +536,17 @@ export class VistaReptadores {
     this.manchas.terminar();
     this.halos.terminar();
     this.chispas.avanzar(dt);
-    // Luz roja compartida en el ojo del dron más cercano (solo en calidad alta).
-    if (cercano) {
+    // Resplandor rojo del ojo del dron más cercano (solo en calidad alta), en la luz compartida: si el
+    // fogonazo la tiene en este fotograma, se queda sin ella (la escena nunca pasa de 3 luces).
+    this.intensidadRoja = 0;
+    if (cercano && this.vista.calidad() === 'alto') {
       // por delante del ojo: tiñe el suelo y las paredes sin quemar las patas del propio dron
-      this.luzRoja.position.copy(cercano.ojoPos).addScaledVector(cercano.ojoDir, 0.35 * ESCALA);
-      this.luzRoja.intensity = this.factorLuzRoja * cercano.pose.ojo;
-    } else this.luzRoja.intensity = 0;
+      this.v.copy(cercano.ojoPos).addScaledVector(cercano.ojoDir, 0.35 * ESCALA);
+      const k = this.factorLuzRoja * cercano.pose.ojo;
+      if (this.compartida.pedir('reptador', this.v, COLOR_OJO, k, ALCANCE_OJO)) this.intensidadRoja = k;
+    }
     const ms = performance.now() - t0;
-    const llamadas = (i > 0 ? this.mallas.length + 2 : 0) + (this.chispas.cuantas > 0 ? 1 : 0);
+    const llamadas = (i > 0 ? this.mallas.length : 0) + (iLod > 0 ? 1 : 0) + (i + iLod > 0 ? 2 : 0) + (this.chispas.cuantas > 0 ? 1 : 0);
     this.ultimo = {
       deslizamiento: st.desl, errorPies: st.err, apoyados: st.apoy, ms,
       msMedia: this.ultimo.msMedia ? this.ultimo.msMedia * 0.9 + ms * 0.1 : ms, llamadas,
@@ -502,7 +638,7 @@ export class VistaReptadores {
     });
     if (mejor !== this.sonda) {
       this.sonda = mejor;
-      if (!this.bajo && mejor >= 0 && this.material) this.material.envMap = sondas[mejor].mapa;
+      if (!this.bajo && mejor >= 0) this.ponerEntorno(this.mapaSonda(mejor));
     }
   }
 
@@ -702,12 +838,19 @@ export class VistaReptadores {
 
   // ───────────────────────────── lab ─────────────────────────────
 
-  /** Ajuste fino para comparar capturas: `especular`, `difuso`, `luzRoja`, `halo`. Devuelve el valor. */
+  /**
+   * Ajuste fino para comparar capturas: `especular`, `difuso`, `especularDirecto`, `saturacion`,
+   * `oclusion`, `emisivo`, `luzRoja`, `halo`. Devuelve el valor.
+   */
   ajuste(nombre: string, valor?: number): number | null {
     const u = this.uniformes;
     const tabla: Record<string, [() => number, (v: number) => void]> = {
       especular: [() => u.uEspecular.value, (v) => { u.uEspecular.value = v; }],
       difuso: [() => u.uDifuso.value, (v) => { u.uDifuso.value = v; }],
+      especularDirecto: [() => u.uEspecularDirecto.value, (v) => { u.uEspecularDirecto.value = v; }],
+      saturacion: [() => u.uSaturacion.value, (v) => { u.uSaturacion.value = v; }],
+      oclusion: [() => u.uOclusion.value, (v) => { u.uOclusion.value = v; }],
+      emisivo: [() => u.uEmisivo.value, (v) => { u.uEmisivo.value = v; }],
       luzRoja: [() => this.factorLuzRoja, (v) => { this.factorLuzRoja = v; }],
       halo: [() => this.factorHalo, (v) => { this.factorHalo = v; }],
     };
@@ -720,7 +863,7 @@ export class VistaReptadores {
   /** Descripción del pie peor colocado del último fotograma (para depurar). */
   private peor = '';
 
-  private factorHalo = 0.6;
+  private factorHalo = 0.85;
 
   estado(): EstadoReptadores {
     const drones: EstadoReptadores['drones'] = [];
@@ -754,7 +897,12 @@ export class VistaReptadores {
       apoyados: u.apoyados,
       ms: u.ms,
       msMedia: u.msMedia,
-      luzRoja: { activa: this.luzRoja.parent !== null, intensidad: this.luzRoja.parent ? this.luzRoja.intensity : 0 },
+      luzRoja: { activa: this.vista.calidad() === 'alto' && this.compartida.disponible, intensidad: this.intensidadRoja },
+      lod: {
+        listo: !!this.mallaLod, cerca: this.cuentaLod.cerca, lejos: this.cuentaLod.lejos,
+        triangulosCompleto: this.triangulos, triangulosSimple: this.triangulosLod, llamadasSimple: this.cuentaLod.lejos > 0 ? 1 : 0,
+      },
+      triangulosDibujados: this.cuentaLod.cerca * this.triangulos + this.cuentaLod.lejos * this.triangulosLod,
       reflejos: !!this.material?.envMap,
       bytes: this.bytes,
       triangulos: this.triangulos,

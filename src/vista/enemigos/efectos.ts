@@ -45,10 +45,12 @@ export class Manchas {
         uniform float uFuerza;
         void main() {
           float d = length(vUv);
+          // penumbra ancha y un núcleo oscuro bajo el cuerpo: el dron pesa sobre el suelo
           float a = smoothstep(1.0, 0.15, d);
-          gl_FragColor = vec4(0.0, 0.0, 0.0, a * a * uFuerza);
+          float nucleo = smoothstep(0.6, 0.1, d);
+          gl_FragColor = vec4(0.0, 0.0, 0.0, min(0.95, (0.65 * a * a + 0.45 * nucleo) * uFuerza));
         }`,
-      uniforms: { uFuerza: { value: 0.62 } },
+      uniforms: { uFuerza: { value: 0.9 } },
       transparent: true,
       depthWrite: false,
       polygonOffset: true,
