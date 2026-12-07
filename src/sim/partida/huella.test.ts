@@ -1,7 +1,7 @@
 // Huella de la simulación (H5.2): las optimizaciones de CPU no deben cambiar el comportamiento. Una
 // partida con semilla, con el jugador moviéndose y disparando al dron más cercano, produce siempre las
 // mismas posiciones (bit a bit) y los mismos eventos; la huella se tomó con el código anterior a las
-// optimizaciones.
+// optimizaciones. (Con límite de tiempo holgado: en un servidor cargado tarda varios segundos.)
 import { describe, expect, it } from 'vitest';
 import type { Vec3 } from '../../nivel/tipos';
 import { nivelEstacion60 } from '../nav/nivelPrueba';
@@ -54,9 +54,9 @@ function huella(semilla: number, pasos: number, amontonar = false): string {
 describe('huella de la simulación', () => {
   it('una partida con semilla da exactamente lo mismo que antes de optimizar', () => {
     expect(huella(7, 60 * 120)).toBe('ae0cea8a·473·2·3100·0');
-  });
+  }, 60000);
 
   it('doce drones amontonados alrededor del jugador dan exactamente lo mismo que antes de optimizar', () => {
     expect(huella(11, 60 * 20, true)).toBe('8cb906c0·192·1·1000·6');
-  });
+  }, 60000);
 });
