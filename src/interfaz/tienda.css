@@ -1,0 +1,46 @@
+/* Terminal de suministros: botón junto a la consola, panel táctil y botón de saltar la pausa. */
+#tienda-boton, #saltar-pausa {
+  position: fixed; z-index: 12; touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  border: 1px solid rgba(255,199,90,.75); background: rgba(40,30,10,.62); color: #ffe2a8; border-radius: 4px;
+  font: 600 14px ui-monospace, 'SFMono-Regular', Menlo, monospace; letter-spacing: .2em; text-transform: uppercase;
+  text-shadow: 0 1px 2px #000;
+}
+#tienda-boton[hidden], #saltar-pausa[hidden], #tienda[hidden] { display: none; }
+/* Bajo la mira y los avisos de recarga y recogida, entre los dos pulgares. */
+#tienda-boton { left: 50%; top: calc(50% + 76px); transform: translateX(-50%); min-width: 170px; min-height: 56px; padding: 8px 20px; }
+#tienda-boton small { display: block; font-size: 9px; letter-spacing: .15em; margin-top: 3px; color: rgba(255,226,168,.7); }
+#tienda-boton:active { background: rgba(255,199,90,.35); }
+#saltar-pausa { left: 50%; transform: translateX(-50%); top: calc(env(safe-area-inset-top, 0px) + 48px);
+  min-height: 44px; padding: 6px 16px; font-size: 11px; border-color: rgba(143,211,255,.6); background: rgba(14,26,38,.6); color: #cfeaff; }
+
+#tienda {
+  position: fixed; z-index: 14; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: min(720px, calc(100vw - 24px)); max-height: calc(100vh - 16px); display: flex; flex-direction: column;
+  background: rgba(6,12,18,.9); border: 1px solid rgba(143,211,255,.45); border-radius: 6px; color: #dfe9f2;
+  font: 13px ui-monospace, 'SFMono-Regular', Menlo, monospace; touch-action: manipulation; -webkit-user-select: none; user-select: none;
+  box-shadow: 0 0 24px rgba(0,0,0,.6);
+}
+#tienda .cabecera { display: flex; align-items: center; gap: 14px; padding: 6px 8px 6px 14px; border-bottom: 1px solid rgba(143,211,255,.25); }
+#tienda h2 { margin: 0; font: 600 14px ui-monospace, monospace; letter-spacing: .3em; flex: 1; }
+#tienda .cr { color: #ffc75a; font-size: 16px; letter-spacing: .08em; }
+#tienda button { font: inherit; color: inherit; touch-action: manipulation; }
+#tienda .cerrar { width: 48px; height: 44px; border: 1px solid rgba(255,255,255,.3); background: rgba(255,255,255,.06); border-radius: 4px; font-size: 18px; }
+#tienda .lista { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 6px; padding: 8px; overflow-y: auto; }
+#tienda .articulo {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; min-height: 64px; padding: 7px 9px;
+  border: 1px solid rgba(143,211,255,.45); background: rgba(20,40,58,.65); border-radius: 4px;
+}
+#tienda .articulo:active { background: rgba(143,211,255,.3); }
+#tienda .articulo .nombre { font-weight: 600; letter-spacing: .06em; color: #fff; }
+#tienda .articulo .desc { font-size: 10px; color: rgba(223,233,242,.7); }
+#tienda .articulo .precio { font-size: 12px; color: #ffc75a; }
+#tienda .articulo.no { border-color: rgba(255,255,255,.15); background: rgba(30,32,36,.55); }
+#tienda .articulo.no .nombre, #tienda .articulo.no .desc { color: rgba(223,233,242,.45); }
+#tienda .articulo.no .precio { color: rgba(255,199,90,.5); }
+#tienda .articulo em { font-style: normal; color: #ff8a6a; }
+#tienda .pie { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 6px 8px 8px 14px; border-top: 1px solid rgba(143,211,255,.25); color: rgba(223,233,242,.75); }
+#tienda .saltar { min-height: 44px; padding: 6px 14px; border: 1px solid rgba(143,211,255,.6); background: rgba(14,26,38,.8); border-radius: 4px; letter-spacing: .15em; text-transform: uppercase; font-size: 11px; }
+#tienda .saltar[hidden] { display: none; }
+
+.shot #tienda-boton, .shot #saltar-pausa { display: none !important; }
+.tactil #tienda-boton .tecla { display: none; }

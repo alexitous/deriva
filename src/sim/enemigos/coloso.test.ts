@@ -16,7 +16,7 @@ function nuevo(nivel = nivelSala(40, 20), semilla = 1) {
 describe('coloso', () => {
   it('es lento, grande y con mucha vida', () => {
     expect(C.velocidad).toBeLessThan(R.velocidad / 2);
-    expect(C.radio).toBeGreaterThan(R.radio * 2);
+    expect(C.radio).toBeGreaterThan(R.radio * 1.8); // reptador de 0,40 m desde H2.7
     expect(C.vida).toBeGreaterThanOrEqual(10 * R.vida);
   });
 

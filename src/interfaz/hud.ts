@@ -5,6 +5,8 @@ import type { Juego, EventoJuego } from '../juego/juego';
 const T_IMPACTO = 0.16;
 const T_DANO = 0.9;
 const T_AVISO = 2.6;
+/** Aviso pequeño de recogida o compra. */
+const T_RECOGIDA = 1.8;
 const N_DANOS = 4;
 /** Fracción del cargador por debajo de la cual se avisa de recargar. */
 const CARGADOR_BAJO = 0.25;
@@ -31,6 +33,8 @@ export class Hud {
   private readonly creditos: HTMLElement;
   private readonly puntos: HTMLElement;
   private readonly aviso: HTMLElement;
+  private readonly recogida: HTMLElement;
+  private tRecogida = -1e9;
   private readonly recarga: HTMLElement;
   private readonly recargaTexto: HTMLElement;
   private readonly recargaProg: HTMLElement;
@@ -55,6 +59,7 @@ export class Hud {
       <div class="impacto"></div>
       <div class="recarga"><span></span><div class="prog"><b></b></div></div>
       <div class="aviso"></div>
+      <div class="recogida"></div>
       <div class="oleada"><div class="titulo"></div><div class="sub"></div></div>
       <div class="marcador"><span class="cr"></span> <span class="puntos tenue"></span></div>
       <div class="inferior">
@@ -80,6 +85,7 @@ export class Hud {
     this.creditos = $(r, '.marcador .cr');
     this.puntos = $(r, '.marcador .puntos');
     this.aviso = $(r, '.aviso');
+    this.recogida = $(r, '.recogida');
     this.recarga = $(r, '.recarga');
     this.recargaTexto = $(r, '.recarga span');
     this.recargaProg = $(r, '.recarga .prog');
@@ -88,7 +94,7 @@ export class Hud {
 
   /** Borra avisos y marcadores pendientes (partida nueva). */
   limpiar(): void {
-    this.tImpacto = this.tSangre = this.tAviso = -1e9;
+    this.tImpacto = this.tSangre = this.tAviso = this.tRecogida = -1e9;
     this.tDanos.length = 0;
     this.texto(this.aviso, '');
   }
@@ -170,6 +176,9 @@ export class Hud {
     this.texto(this.creditos, `${est.creditos} CR`);
     this.texto(this.puntos, `${est.puntuacion} PTS${est.multiplicador > 1 ? ` ×${est.multiplicador}` : ''}`);
 
+    const kR = (tiempo - this.tRecogida) / T_RECOGIDA;
+    this.estilo(this.recogida, 'opacity', kR >= 0 && kR < 1 ? String(Math.min(1, (1 - kR) * 3)) : '0');
+
     const kA = (tiempo - this.tAviso) / T_AVISO;
     this.estilo(this.aviso, 'opacity', kA >= 0 && kA < 1 ? String(Math.min(1, (1 - kA) * 4)) : '0');
   }
@@ -204,10 +213,31 @@ export class Hud {
       case 'objetivo_exterior':
         this.avisar(tiempo, 'OBJETIVO EXTERIOR', 'EQUIPO DE APOYO EN CAMINO');
         break;
+      case 'recogida_tomada':
+        this.notificar(tiempo, e.clase === 'municion' ? `+${e.cantidad} MUNICIÓN` : `+${e.cantidad} VIDA`, e.clase);
+        break;
+      case 'compra':
+        this.notificar(tiempo, `COMPRADO · −${e.precio} CR`, 'compra');
+        break;
+      case 'compra_rechazada':
+        if (e.motivo === 'sin_creditos') this.notificar(tiempo, 'CRÉDITOS INSUFICIENTES', 'rechazo');
+        break;
       case 'objetivo_auto':
         this.avisar(tiempo, 'OBJETIVO CUMPLIDO', 'EL EQUIPO DE APOYO HA SELLADO LA BRECHA');
         break;
     }
+  }
+
+  /** Aviso pequeño bajo la mira (recogidas y compras). */
+  private notificar(tiempo: number, texto: string, clase: string): void {
+    this.tRecogida = tiempo;
+    this.recogida.textContent = texto;
+    this.recogida.className = `recogida ${clase}`;
+  }
+
+  /** Último aviso de recogida o compra (pruebas). */
+  get ultimaRecogida(): string {
+    return this.recogida.textContent ?? '';
   }
 
   private avisar(tiempo: number, titulo: string, sub: string, alerta = false): void {

@@ -804,6 +804,118 @@ check('render: en calidad baja las cuatro sondas llegan como .webp', rv.sondas =
   `sondas=${rv.sondas} hdr=${rv.sondasHdr} descarga=${(rv.bytesSondas / 1e6).toFixed(2)} MB`);
 await rb.close();
 check('render: sin errores de consola', errores.length === errRender, errores.slice(errRender).join(' | '));
+// ───────────────────────── Munición, recogidas y tienda (H2.7) ─────────────────────────
+// En la página principal (844 × 390, táctil). Las comprobaciones de interfaz usan toques reales.
+const errEco = errores.length;
+await page.bringToFront();
+await ev(() => document.documentElement.classList.remove('shot'));
+
+// E1. La partida empieza con el fusil en la mano: dispara en el primer paso, sin sacar el arma.
+pa = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true); lab.look(0, 0);
+  lab.disparar(true); lab.step(1 / 60, 1, false); lab.disparar(false); lab.step(1 / 60, 1, false);
+  return lab.partida();
+});
+check('economía: empieza con el fusil en la mano (dispara en el primer paso)', pa.arma === 'fusil' && pa.cargador === 44, `${pa.arma} cargador=${pa.cargador}`);
+
+// E2. Un dron muerto suelta una recogida (con la semilla: se matan drones hasta que cae munición) y cogerla suma reserva.
+pa = await ev(() => {
+  lab.reset(); lab.empezar({ sinOleadas: true }); lab.invulnerable(true);
+  lab.teleport(0, 0, 1.5); lab.step(1 / 60, 1, false);
+  let muertos = 0;
+  for (let k = 0; k < 40; k++) {
+    if (lab.partida().recogidas.some((r) => r.clase === 'municion')) break;
+    lab.aparecer('reptador', 0, 0, -4);
+    lab.disparar(true);
+    for (let i = 0; i < 300; i++) {
+      const d = lab.partida().lista[0];
+      if (!d) break;
+      lab.apuntarA(...d.centro);
+      lab.step(1 / 60, 1, false);
+    }
+    lab.disparar(false);
+    lab.recargar();
+    lab.step(1 / 60, 150, false); // el cuerpo libera su hueco y el arma recarga
+    muertos++;
+  }
+  return { muertos, ...lab.partida() };
+});
+const rec = pa.recogidas.find((r) => r.clase === 'municion');
+check('economía: un dron muerto suelta munición', !!rec && rec.cantidad > 0, `tras ${pa.muertos} bajas: ${JSON.stringify(pa.recogidas.map((r) => `${r.clase}+${r.cantidad}`))}`);
+if (rec) {
+  // A 2,2 m desde el lado del pasillo, mirándola, con el cadáver ya retirado: se dibuja con su forma emisiva.
+  pa = await ev((r) => {
+    lab.teleport(r.pos[0], 0, r.pos[2] - 2.2); lab.step(1 / 60, 1, false);
+    lab.pasosReptadores(420);
+    lab.apuntarA(r.pos[0], r.pos[1] + 0.35, r.pos[2]);
+    lab.step(1 / 60, 1);
+    return lab.partida();
+  }, rec);
+  check('economía: la recogida se dibuja', pa.recogidasDibujadas >= 1, `dibujadas=${pa.recogidasDibujadas}`);
+  await shot('recogida');
+  const antes = pa.reserva;
+  pa = await ev((r) => { lab.teleport(r.pos[0], 0, r.pos[2]); lab.step(1 / 60, 2); return lab.partida(); }, rec);
+  check('economía: pasar por encima coge la munición y lo avisa el HUD', pa.reserva === antes + rec.cantidad && !pa.recogidas.some((r) => r.id === rec.id) && /MUNICIÓN/.test(pa.avisoRecogida),
+    `reserva ${antes} → ${pa.reserva} (+${rec.cantidad}) aviso="${pa.avisoRecogida}"`);
+}
+
+// E3. Tienda en la pausa entre oleadas: una oleada corta de cinco reptadores y, al acabar, a la consola.
+const oleadasPrueba = [0, 1].map(() => ({ composicion: { reptador: 5, escupidor: 0, coloso: 0 }, intervalo: 0.4, maxSimultaneo: 5, jefe: false, objetivoExterior: false, pausa: 30 }));
+pa = await ev((ol) => {
+  lab.reset(); lab.empezarOleadas(ol); lab.invulnerable(true); lab.teleport(0, 0, 0.8); lab.saltarPausa();
+  lab.step(1 / 60, 1, false);
+  lab.disparar(true);
+  for (let i = 0; i < 60 * 60 && lab.partida().faseOleadas !== 'pausa'; i++) {
+    const d = lab.partida().lista[0];
+    if (d) lab.apuntarA(...d.centro);
+    lab.step(1 / 60, 1, false);
+  }
+  lab.disparar(false);
+  lab.step(1 / 60, 1);
+  return lab.partida();
+}, oleadasPrueba);
+const precio = (await ev(() => lab.catalogo())).find((a) => a.id === 'municion')?.precio ?? 0;
+check('economía: tras la oleada llega la pausa con créditos', pa.faseOleadas === 'pausa' && pa.creditos >= precio && precio > 0, `fase=${pa.faseOleadas} creditos=${pa.creditos} precio=${precio}`);
+pa = await ev(() => { lab.teleport(0, 0, -8); lab.step(1 / 60, 1); return lab.partida(); });
+check('economía: lejos de la consola no hay botón de comprar', !pa.tienda.disponible && !(await page.locator('#tienda-boton').isVisible()));
+check('economía: en la pausa se ve el botón para empezar ya la oleada', pa.tienda.saltar && await page.locator('#saltar-pausa').isVisible());
+const term = nivel.terminales[0].pos;
+pa = await ev((t) => { lab.teleport(t[0], 0, t[2]); lab.look(Math.PI / 2, -0.25); lab.step(1 / 60, 2); return lab.partida(); }, term);
+check('economía: junto a la consola aparece «Comprar»', pa.tienda.disponible && pa.tienda.boton && await page.locator('#tienda-boton').isVisible());
+await page.locator('#tienda-boton').tap();
+pa = await ev(() => { lab.step(1 / 60, 1); return lab.partida(); });
+check('economía: tocar «Comprar» abre el panel de la terminal', pa.tienda.abierta && await page.locator('#tienda').isVisible());
+const textoTienda = await page.locator('#tienda').innerText();
+check('economía: el panel ofrece munición, vida, mejoras, escopeta y torreta con precios', ['Munición', 'Botiquín', 'Daño I', 'Cargador I', 'Cadencia I', 'Escopeta', 'Torreta'].every((n) => textoTienda.includes(n)) && textoTienda.includes(`${pa.creditos} CR`),
+  textoTienda.replace(/\s+/g, ' ').slice(0, 160));
+const antesCompra = pa;
+await page.locator('#tienda button[data-articulo=municion]').tap();
+pa = await ev(() => { lab.step(1 / 60, 1); return lab.partida(); });
+check('economía: comprar munición resta créditos y suma reserva', pa.creditos === antesCompra.creditos - precio && pa.reserva > antesCompra.reserva,
+  `cr ${antesCompra.creditos} → ${pa.creditos}, reserva ${antesCompra.reserva} → ${pa.reserva}`);
+await shot('tienda');
+const sinCr = await ev(() => { const r = lab.comprar('municion'); lab.step(1 / 60, 1); return { r, ...lab.partida() }; });
+const deshabilitado = await page.locator('#tienda button[data-articulo=municion]').isDisabled();
+check('economía: sin créditos no deja comprar', pa.creditos < precio && !sinCr.r.ok && sinCr.r.motivo === 'sin_creditos' && sinCr.creditos === pa.creditos && sinCr.reserva === pa.reserva && deshabilitado,
+  `cr=${sinCr.creditos} motivo=${sinCr.r.motivo} botón deshabilitado=${deshabilitado}`);
+pa = await ev(() => { lab.teleport(0, 0, -8); lab.step(1 / 60, 2); return lab.partida(); });
+check('economía: al alejarse se cierra la tienda', !pa.tienda.abierta && !(await page.locator('#tienda').isVisible()));
+pa = await ev((t) => { lab.teleport(t[0], 0, t[2]); lab.step(1 / 60, 1); lab.tienda(true); lab.step(1 / 60, 1); return lab.partida(); }, term);
+check('economía: se vuelve a abrir junto a la consola', pa.tienda.abierta);
+await page.locator('#tienda [data-saltar]').tap();
+pa = await ev(() => { lab.step(1 / 60, 2); return lab.partida(); });
+check('economía: saltar la pausa empieza la oleada y cierra la tienda', pa.faseOleadas === 'oleada' && pa.oleada === 2 && !pa.tienda.abierta && !(await page.locator('#tienda').isVisible()),
+  `fase=${pa.faseOleadas} oleada=${pa.oleada}`);
+
+// E4. Detalles del HUD: el contador de fps no se ve sin `?fps` y los botones táctiles no bajan de 56 px.
+check('economía: el contador de fps está oculto sin ?fps', !(await page.locator('#fps').isVisible()));
+const botones = await page.locator('#tactil .boton').evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { c: e.className, w: r.width, h: r.height, b: innerHeight - r.bottom }; }));
+check('economía: botones táctiles de al menos 56 px', botones.length >= 5 && botones.every((b) => b.w >= 56 && b.h >= 56), botones.map((b) => `${b.c.replace('boton ', '')}=${b.w}`).join(' '));
+// Captura del HUD con los botones táctiles reducidos y el fusil (créditos a la vista, sin el contador de fps).
+await ev(() => { lab.disparar(false); lab.reset(); lab.empezar({ sinOleadas: true }); lab.step(1 / 60, 1); lab.step(1 / 60, 170, false); lab.step(1 / 60, 1); });
+await shot('hud_tactil');
+await ev(() => { lab.reset(); lab.step(1 / 60, 1); });
+check('economía: sin errores de consola', errores.length === errEco, errores.slice(errEco).join(' | '));
 
 await browser.close();
 srv.close();

@@ -10,6 +10,9 @@ import type { EstadoReptadores } from './vista/enemigos/reptadores';
 import type { CombateMontado, ResumenPartida } from './juego/montaje';
 import type { ArmaId } from './sim/datos/armas';
 import type { TipoEnemigo } from './sim/datos/enemigos';
+import type { DatosOleada } from './sim/datos/oleadas';
+import type { ArticuloId } from './sim/datos/economia';
+import type { CompraPartida } from './sim/partida';
 
 export interface EstadoLab {
   pos: [number, number, number];
@@ -72,6 +75,16 @@ export interface Lab {
   invulnerable(on: boolean): void;
   /** Gira la mira hacia un punto desde los ojos. */
   apuntarA(x: number, y: number, z: number): { yaw: number; pitch: number };
+  /** Empieza una partida con una tabla de oleadas propia (pruebas). */
+  empezarOleadas(oleadas: DatosOleada[]): ResumenPartida;
+  /** Abre (true) o cierra (false) la tienda; solo se abre entre oleadas junto a la terminal. */
+  tienda(on: boolean): ResumenPartida;
+  /** Compra un artículo en la terminal. */
+  comprar(id: ArticuloId): CompraPartida;
+  /** Artículos a la venta: id, precio y motivo por el que no se puede comprar (null si se puede). */
+  catalogo(): { id: ArticuloId; precio: number; motivo: string | null }[];
+  /** Salta la pausa entre oleadas. */
+  saltarPausa(): boolean;
   /** Pausa (true) o reanuda (false) la partida. */
   pausar(on: boolean): ResumenPartida;
   /** Arma en primera persona: carga, encuadre, retroceso, fogonazo, recarga, contador y luz. */
@@ -202,6 +215,24 @@ export function instalarLab(d: Deps): void {
     },
     apuntarA(x, y, z) {
       return d.combate.apuntarA([x, y, z]);
+    },
+    empezarOleadas(oleadas) {
+      d.combate.empezar({ oleadas });
+      return d.combate.resumen();
+    },
+    tienda(on) {
+      d.combate.tienda(on);
+      return d.combate.resumen();
+    },
+    comprar(id) {
+      return d.combate.comprar(id);
+    },
+    catalogo() {
+      const p = d.combate.juego.partida;
+      return p ? p.catalogo().map((l) => ({ id: l.articulo.id, precio: l.articulo.precio, motivo: l.motivo })) : [];
+    },
+    saltarPausa() {
+      return d.combate.saltarPausa();
     },
     pausar(on) {
       d.combate.pausar(on);

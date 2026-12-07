@@ -4,7 +4,7 @@ import type { Rejilla } from '../nav/rejilla';
 import type { PuntoAparicion } from '../oleadas/director';
 
 /** Lo que la partida necesita del nivel. */
-export type NivelPartida = Pick<DatosNivel, 'inicio' | 'limites' | 'apariciones'> & {
+export type NivelPartida = Pick<DatosNivel, 'inicio' | 'limites' | 'apariciones' | 'terminales'> & {
   colisiones: readonly CajaColision[];
 };
 

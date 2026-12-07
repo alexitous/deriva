@@ -73,3 +73,10 @@ export const DIST_MIN_APARICION = 18;
 /** Un punto dentro del cono de visión (semiángulo, rad) y más cerca de esta distancia se descarta. */
 export const CONO_VISTA = 0.6;
 export const DIST_VISTA = 35;
+/**
+ * Nivel pequeño (ningún punto a `DIST_MIN_APARICION`): vale un punto a esta distancia o más que esté
+ * fuera del campo visual (semiángulo `CONO_VISTA_CERCA`, algo más que la mitad de los 90° de la
+ * cámara), o el más lejano de todos si también está a esta distancia (el fondo del pasillo).
+ */
+export const DIST_MIN_CERCA = 6;
+export const CONO_VISTA_CERCA = 0.95;

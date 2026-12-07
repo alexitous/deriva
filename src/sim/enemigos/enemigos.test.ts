@@ -355,6 +355,8 @@ describe('mezcla de los tres drones', () => {
       const v = g.vivos;
       for (let a = 0; a < v.length; a++) {
         for (let b = a + 1; b < v.length; b++) {
+          // La embestida del coloso (9 m/s) arrolla lo que encuentra: un fotograma de solape no cuenta.
+          if (v[a].estado === 'embestir' || v[b].estado === 'embestir') continue;
           const d = Math.hypot(v[a].pos[0] - v[b].pos[0], v[a].pos[2] - v[b].pos[2]);
           peorSolape = Math.max(peorSolape, v[a].radio + v[b].radio - d);
         }

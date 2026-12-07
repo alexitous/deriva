@@ -2,6 +2,7 @@ import type { Vec3 } from '../../nivel/tipos';
 import type { EventoArma } from '../armas/eventos';
 import type { EventoEnemigo } from '../enemigos/tipos';
 import type { EventoOleadas } from '../oleadas/eventos';
+import type { EventoEconomia } from '../economia/eventos';
 import type { EventoBase } from '../tipos';
 
 /** El jugador recibió daño. Alimenta el indicador de daño de la interfaz. */
@@ -23,4 +24,4 @@ export interface EventoJugadorMuerto extends EventoBase {
 export type EventoJugador = EventoJugadorHerido | EventoJugadorMuerto;
 
 /** Todo lo que la partida cuenta al exterior, discriminado por `tipo`. */
-export type EventoPartida = EventoArma | EventoEnemigo | EventoOleadas | EventoJugador;
+export type EventoPartida = EventoArma | EventoEnemigo | EventoOleadas | EventoJugador | EventoEconomia;

@@ -48,8 +48,9 @@ export const ENEMIGOS: Readonly<Record<TipoEnemigo, Readonly<DatosEnemigo>>> = {
     vida: 40,
     velocidad: 5.0, // más que andar (3,6) y menos que correr (6,2)
     aceleracion: 18,
-    radio: 0.3,
-    altura: 0.45,
+    // El modelo se dibuja un 35 % mayor que la colisión de antes (0,30 × 0,45): la colisión lo sigue.
+    radio: 0.4,
+    altura: 0.6,
     dano: 10,
     alcance: 0.55,
     cargaAtaque: 0.4,

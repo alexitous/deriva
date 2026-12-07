@@ -8,7 +8,8 @@ import { OLEADAS, type DatosOleada } from '../sim/datos/oleadas';
 import type { TipoEnemigo } from '../sim/datos/enemigos';
 import type { AlmacenMarca } from '../sim/oleadas';
 import { AlmacenMemoria } from '../sim/oleadas/simular';
-import { Partida, type EntradaPartida, type EventoPartida, type NivelPartida } from '../sim/partida';
+import { Partida, type CompraPartida, type EntradaPartida, type EventoPartida, type NivelPartida } from '../sim/partida';
+import type { ArticuloId } from '../sim/datos/economia';
 import { direccionMira } from './mira';
 
 export type FaseJuego = 'paseo' | 'jugando' | 'pausa' | 'fin';
@@ -48,6 +49,8 @@ export interface OpcionesJuego {
 export interface OpcionesEmpezar {
   /** Sin oleadas: el director se queda en preparación (pruebas con drones puestos a mano). */
   sinOleadas?: boolean;
+  /** Tabla de oleadas solo para esta partida (pruebas). */
+  oleadas?: readonly DatosOleada[];
 }
 
 export interface Resultado {
@@ -103,13 +106,13 @@ export class Juego {
     const p = new Partida(this.nivel, {
       semilla: this.semilla + this.partidas++ * 7919,
       almacen: this.almacen,
-      oleadas: this.oleadas,
+      oleadas: op.oleadas ?? this.oleadas,
       armas: ARMAS_INICIALES,
+      // El fusil ya en la mano: se puede disparar desde el primer paso.
+      armaInicial: ARMAS_INICIALES[0],
       preparacion: op.sinOleadas ? Number.MAX_VALUE : undefined,
       disparoAutomatico: this.disparoAutomatico,
     });
-    // El arsenal saca la primera de `ARMAS_ORDEN` (la pistola): se pasa al fusil desde el principio.
-    p.arsenal.cambiar(ARMAS_INICIALES[0]);
     const j = p.jugador;
     const recibir = j.recibirDano.bind(j);
     j.recibirDano = (cantidad: number, punto: Vec3) => {
@@ -146,6 +149,36 @@ export class Juego {
   /** El jugador puede moverse (paseo o partida en marcha). */
   get mueveJugador(): boolean {
     return this.fase === 'paseo' || this.fase === 'jugando';
+  }
+
+  /** Se puede abrir la tienda: partida en marcha, entre oleadas y junto a una terminal. */
+  get tiendaDisponible(): boolean {
+    return this.fase === 'jugando' && !!this.partida?.tiendaDisponible;
+  }
+
+  /** Compra en la terminal (solo si la tienda está disponible). */
+  comprar(id: ArticuloId): CompraPartida {
+    const p = this.partida;
+    if (!p || !this.tiendaDisponible) return { ok: false, motivo: 'cerrada' };
+    const r = p.comprar(id);
+    for (const ev of p.eventos.vaciar()) this.anotar(ev);
+    return r;
+  }
+
+  /** Lanza ya la siguiente oleada (en la pausa o la preparación con cuenta atrás). */
+  saltarPausa(): boolean {
+    const p = this.partida;
+    if (!p || this.fase !== 'jugando' || !this.pausaSaltable) return false;
+    p.saltarPausa();
+    return true;
+  }
+
+  /** Hay una cuenta atrás hasta la siguiente oleada que se puede saltar. */
+  get pausaSaltable(): boolean {
+    const p = this.partida;
+    if (!p) return false;
+    const f = p.director.estado;
+    return (f === 'pausa' || f === 'preparacion') && p.director.restante < 1e6;
   }
 
   /** Pone un dron a mano (pruebas). Devuelve false si no hay partida o no queda hueco. */

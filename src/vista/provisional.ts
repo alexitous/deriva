@@ -9,6 +9,7 @@ import { Azar } from '../sim/azar';
 import type { TipoEnemigo } from '../sim/datos/enemigos';
 import type { EventoPartida, Partida } from '../sim/partida';
 import type { Dron } from '../sim/enemigos';
+import { RECOGIDAS, TORRETA } from '../sim/datos/economia';
 
 const TIPOS: readonly TipoEnemigo[] = ['reptador', 'escupidor', 'coloso'];
 const MAX_POR_TIPO = 15;
@@ -19,6 +20,11 @@ const VEL_TRAZA = 220;
 const LARGO_TRAZA = 2.5;
 /** Duración del destello blanco al recibir daño, s. */
 const DESTELLO = 0.09;
+/** Segundos antes de caducar en los que una recogida empieza a parpadear. */
+const AVISO_CADUCA = 6;
+/** Colores emisivos (HDR) de las recogidas. */
+const COLOR_MUNICION = new THREE.Color(2.6, 1.5, 0.35);
+const COLOR_VIDA = new THREE.Color(0.4, 2.6, 0.9);
 /** Posición del cañón respecto a la cámara (derecha, arriba, delante), m. */
 const BOCA = new THREE.Vector3(0.14, -0.12, -0.55);
 
@@ -112,6 +118,40 @@ function geometriaTipo(tipo: TipoEnemigo): THREE.BufferGeometry {
   return g;
 }
 
+/** Recogida: rombo emisivo con un aro horizontal, centrado en el origen. */
+function geometriaRecogida(): THREE.BufferGeometry {
+  const a = new THREE.OctahedronGeometry(0.15, 0).scale(1, 1.35, 1);
+  const b = new THREE.TorusGeometry(0.22, 0.018, 4, 20).rotateX(Math.PI / 2);
+  const g = mergeGeometries([a, b].map((x) => { const y = x.index ? x.toNonIndexed() : x; y.deleteAttribute('uv'); return y; }))!;
+  g.computeBoundingSphere();
+  return g;
+}
+
+/** Torreta: trípode bajo, cuerpo y cañón hacia -Z (pies en y = 0). */
+function geometriaTorreta(): THREE.BufferGeometry {
+  const partes: THREE.BufferGeometry[] = [];
+  const add = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0) => {
+    if (rx) g.rotateX(rx);
+    if (rz) g.rotateZ(rz);
+    g.translate(x, y, z);
+    partes.push(g.index ? g.toNonIndexed() : g);
+  };
+  for (let i = 0; i < 3; i++) {
+    const ang = (i / 3) * Math.PI * 2;
+    const pata = new THREE.CylinderGeometry(0.02, 0.025, 0.5, 5);
+    pata.rotateZ(0.5);
+    pata.rotateY(ang);
+    add(pata, Math.cos(ang) * 0.12, 0.22, -Math.sin(ang) * 0.12);
+  }
+  add(new THREE.CylinderGeometry(0.06, 0.08, 0.16, 8), 0, 0.46, 0);
+  add(new THREE.BoxGeometry(0.22, 0.16, 0.28), 0, TORRETA.alturaCanon, 0);
+  add(new THREE.CylinderGeometry(0.025, 0.03, 0.34, 8), 0, TORRETA.alturaCanon, -0.28, Math.PI / 2);
+  for (const p of partes) for (const k of Object.keys(p.attributes)) if (k !== 'position' && k !== 'normal') p.deleteAttribute(k);
+  const g = mergeGeometries(partes)!;
+  g.computeBoundingSphere();
+  return g;
+}
+
 const COLOR_BASE: Readonly<Record<TipoEnemigo, THREE.Color>> = {
   reptador: new THREE.Color(0.4, 0.42, 0.46),
   escupidor: new THREE.Color(0.34, 0.42, 0.34),
@@ -152,6 +192,10 @@ export class VistaProvisional {
   origenTrazas: ((camara: THREE.PerspectiveCamera, out: THREE.Vector3) => boolean) | null = null;
 
   private readonly mallas = new Map<TipoEnemigo, THREE.InstancedMesh>();
+  private readonly mallaRecogidas: THREE.InstancedMesh;
+  private readonly mallaTorretas: THREE.InstancedMesh;
+  /** Posición de cada recogida viva (para el destello al tomarla). */
+  private readonly posRecogidas = new Map<number, Vec3>();
   private readonly puntos: THREE.Points;
   private readonly trazas: THREE.LineSegments;
   private readonly fogonazo: THREE.Mesh;
@@ -186,6 +230,21 @@ export class VistaProvisional {
       malla.name = `dron_${t}`;
       this.mallas.set(t, malla);
       this.grupo.add(malla);
+    }
+
+    this.mallaRecogidas = new THREE.InstancedMesh(
+      geometriaRecogida(), new THREE.MeshBasicMaterial({ color: 0xffffff, toneMapped: false }), RECOGIDAS.fondo,
+    );
+    this.mallaTorretas = new THREE.InstancedMesh(geometriaTorreta(), new THREE.MeshMatcapMaterial({ matcap, color: 0xffffff }), TORRETA.maxActivas * 3);
+    for (const [m, nombre] of [[this.mallaRecogidas, 'recogidas'], [this.mallaTorretas, 'torretas']] as const) {
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      m.setColorAt(0, this.c.setRGB(1, 1, 1));
+      m.instanceColor!.setUsage(THREE.DynamicDrawUsage);
+      m.frustumCulled = false;
+      m.count = 0;
+      m.visible = false;
+      m.name = nombre;
+      this.grupo.add(m);
     }
 
     const gp = new THREE.BufferGeometry();
@@ -267,6 +326,7 @@ export class VistaProvisional {
     this.particulas.length = 0;
     this.listaTrazas.length = 0;
     this.destellos.clear();
+    this.posRecogidas.clear();
     this.pendientes = [];
     this.tFogonazo = 0;
   }
@@ -279,6 +339,8 @@ export class VistaProvisional {
     camara.updateMatrixWorld();
     this.procesar(camara, tiempo);
     this.dibujarDrones(tiempo);
+    this.dibujarRecogidas(tiempo);
+    this.dibujarTorretas();
     this.avanzarEfectos(dt);
     this.dibujarPuntos();
     this.dibujarTrazas();
@@ -324,6 +386,30 @@ export class VistaProvisional {
           this.chispas(e.pos, e.normal, 8, [2.2, 0.6, 2.6], 2.5);
           this.particula(e.pos, [0, 0, 0], [2.4, 0.8, 2.8], 0.5, 0.1, 0);
           break;
+        case 'recogida_aparece':
+          this.posRecogidas.set(e.id, [e.pos[0], e.pos[1] + 0.35, e.pos[2]]);
+          this.chispas([e.pos[0], e.pos[1] + 0.35, e.pos[2]], [0, 1, 0], 6, e.clase === 'vida' ? [0.4, 2.4, 0.9] : [2.4, 1.4, 0.3], 1.5);
+          break;
+        case 'recogida_tomada': {
+          const p = this.posRecogidas.get(e.id);
+          this.posRecogidas.delete(e.id);
+          if (p) {
+            const col: [number, number, number] = e.clase === 'vida' ? [0.5, 3, 1.1] : [3, 1.8, 0.5];
+            this.particula(p, [0, 0, 0], col, 0.6, 0.18, 0);
+            this.chispas(p, [0, 1, 0], 10, col, 2.5);
+          }
+          break;
+        }
+        case 'recogida_caduca':
+          this.posRecogidas.delete(e.id);
+          break;
+        case 'torreta_disparo': {
+          const a = new THREE.Vector3(...e.origen);
+          const b = new THREE.Vector3(...e.destino);
+          this.nuevaTraza(a, b, [2.4, 1.2, 0.4]);
+          this.particula(e.origen, [0, 0, 0], [2.6, 1.6, 0.6], 0.14, 0.05, 0);
+          break;
+        }
         case 'ataque_golpe':
           if (e.acierta) this.particula(e.pos, [0, 0, 0], [2.4, 0.4, 0.2], 0.4, 0.08, 0);
           break;
@@ -422,6 +508,58 @@ export class VistaProvisional {
         malla.instanceColor!.needsUpdate = true;
       }
     }
+  }
+
+  /** Recogidas: giran, flotan y parpadean cada vez más deprisa antes de caducar. */
+  private dibujarRecogidas(tiempo: number): void {
+    const m = this.mallaRecogidas;
+    let n = 0;
+    for (const r of this.partida?.recogidas.activas ?? []) {
+      if (n >= RECOGIDAS.fondo) break;
+      let esc = 1;
+      if (r.resto < AVISO_CADUCA) {
+        const f = 2 + 6 * (1 - r.resto / AVISO_CADUCA);
+        if (Math.sin(tiempo * Math.PI * 2 * f) < -0.2) esc = 0;
+      }
+      if (esc === 0) continue;
+      this.q.setFromAxisAngle(this.eje, tiempo * 2.2 + r.id);
+      const y = r.pos[1] + 0.35 + Math.sin(tiempo * 3 + r.id) * 0.05;
+      this.m.compose(this.v.set(r.pos[0], y, r.pos[2]), this.q, this.s.set(esc, esc, esc));
+      m.setMatrixAt(n, this.m);
+      const brillo = 0.8 + 0.2 * Math.sin(tiempo * 6 + r.id);
+      m.setColorAt(n, this.c.copy(r.clase === 'vida' ? COLOR_VIDA : COLOR_MUNICION).multiplyScalar(brillo));
+      n++;
+    }
+    this.cerrarInstancias(m, n);
+  }
+
+  private dibujarTorretas(): void {
+    const m = this.mallaTorretas;
+    let n = 0;
+    for (const t of this.partida?.torretas.lista ?? []) {
+      if (n >= m.instanceMatrix.count) break;
+      const yaw = t.mira ? Math.atan2(-(t.mira[0] - t.pos[0]), -(t.mira[2] - t.pos[2])) : 0;
+      this.q.setFromAxisAngle(this.eje, yaw);
+      this.m.compose(this.v.set(t.pos[0], t.pos[1], t.pos[2]), this.q, this.s.set(1, 1, 1));
+      m.setMatrixAt(n, this.m);
+      m.setColorAt(n, t.agotada ? this.c.setRGB(0.25, 0.25, 0.27) : this.c.setRGB(1, 0.92, 0.7));
+      n++;
+    }
+    this.cerrarInstancias(m, n);
+  }
+
+  private cerrarInstancias(m: THREE.InstancedMesh, n: number): void {
+    m.count = n;
+    m.visible = n > 0;
+    if (n > 0) {
+      m.instanceMatrix.needsUpdate = true;
+      m.instanceColor!.needsUpdate = true;
+    }
+  }
+
+  /** Recogidas dibujadas ahora (pruebas). */
+  get recogidasDibujadas(): number {
+    return this.mallaRecogidas.visible ? this.mallaRecogidas.count : 0;
   }
 
   private avanzarEfectos(dt: number): void {

@@ -46,7 +46,8 @@ const mejora = (m: MejoraId, nombre: string, precios: readonly number[]): DatosA
   }));
 
 export const CATALOGO: readonly DatosArticulo[] = [
-  { id: 'municion', nombre: 'Munición', precio: 60, tipo: 'municion', repetible: true },
+  // Un cargador del fusil por 90 CR (2 CR por bala): ajustado con el bot de `juego/bot.ts` (H2.7).
+  { id: 'municion', nombre: 'Munición', precio: 90, tipo: 'municion', repetible: true },
   { id: 'botiquin', nombre: 'Botiquín', precio: 90, tipo: 'botiquin', repetible: true },
   ...mejora('dano', 'Daño', [180, 360, 600]),
   ...mejora('cargador', 'Cargador', [120, 240, 420]),
@@ -63,7 +64,7 @@ export const ARTICULOS: Readonly<Record<ArticuloId, DatosArticulo>> =
 /** Distancia máxima a una terminal para poder comprar. */
 export const DIST_TERMINAL = 2;
 /** Munición que da un paquete de la terminal, por arma (solo a las que se llevan y no son infinitas). */
-export const MUNICION_COMPRA: Readonly<Partial<Record<ArmaId, number>>> = { fusil: 60, escopeta: 12 };
+export const MUNICION_COMPRA: Readonly<Partial<Record<ArmaId, number>>> = { fusil: 45, escopeta: 12 };
 /** Vida que cura un botiquín. */
 export const VIDA_BOTIQUIN = 50;
 /** Multiplicador del tiempo de oxígeno con el tanque ampliado. */
@@ -81,8 +82,8 @@ export const RECOGIDAS = {
   /** Cuando suelta, probabilidad de que sea vida (si no, munición) — sube si falta vida. */
   proporcionVida: 0.3,
   proporcionVidaEscaso: 0.7,
-  /** Fracción de la reserva máxima que da una recogida de munición. */
-  fraccionMunicion: 0.25,
+  /** Fracción de la reserva máxima que da una recogida de munición (27 balas de fusil). */
+  fraccionMunicion: 0.1,
   vida: 25,
   /** Segundos hasta que caduca. */
   caducidad: 30,

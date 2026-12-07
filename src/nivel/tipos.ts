@@ -63,4 +63,6 @@ export interface DatosNivel {
   materiales?: Record<string, MaterialNivel>;
   /** Puntos donde pueden aparecer enemigos. Si faltan, la partida genera unos de reserva. */
   apariciones?: { pos: Vec3; zona: string }[];
+  /** Terminales de compra: `pos` en el suelo, delante de la pantalla (la tienda mide desde ahí). */
+  terminales?: { pos: Vec3; nombre: string }[];
 }
