@@ -487,9 +487,10 @@ check('arma: el contador muestra la munición del cargador', av.contador === Str
 check('arma: presupuesto con el arma (< 100 llamadas, < 300.000 triángulos)', av.st.drawCalls < 100 && av.st.triangulos < 300000,
   `total ${av.st.drawCalls} llamadas / ${av.st.triangulos} tri; arma ${av.llamadas} llamadas / ${av.triangulosDibujados} tri`);
 await shotArma('arma');
-// H1.9: la pasada del arma va con la exposición de su render de referencia (×1) y no con la del nivel
-// (×2), con el entorno de la referencia (sonda recortada, sin el HDR de las luminarias).
-check('arma: exposición propia de la referencia y entorno recortado', Math.abs(av.exposicion - 0.5) < 1e-6 && av.entornoReferencia,
+// H1.9: la pasada del arma va con exposición propia y no con la del nivel (×2), con el entorno de la
+// referencia (sonda recortada, sin el HDR de las luminarias). La referencia es ×1, pero en el juego el
+// fusil quedaba en silueta negra: se sube a ×1,5 (0,75 respecto al nivel), ajustado a ojo con capturas.
+check('arma: exposición propia (×1,5 sobre la referencia) y entorno recortado', Math.abs(av.exposicion - 0.75) < 1e-6 && av.entornoReferencia,
   `exposición ×${av.exposicion} entorno de referencia=${av.entornoReferencia}`);
 for (const [w, h] of [[1280, 720], [1600, 600], [1024, 768]]) {
   await arm.setViewportSize({ width: w, height: h });

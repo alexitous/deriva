@@ -104,7 +104,8 @@ const LUZ_ESCENA = 35;
 const ALCANCE_ESCENA = 8;
 const LUZ_ARMA = 6;
 /** Exposición del render de referencia del arma (`DERIVA_EXPOSICION` = 0 en `fusil.py` → 2⁰). */
-const EXPOSICION_REF = 1;
+// En el juego se usa ×1,5: con ×1 el fusil quedaba en silueta negra junto al nivel (ajuste a ojo).
+const EXPOSICION_REF = 1.5;
 /**
  * Relleno del render de referencia: área de 10 W a (−0,5, −0,3, 0,6) en coordenadas de construcción
  * de Blender, apuntando al arma. Menos el punto `mano` y en ejes del juego (x, z, −y), como `OJO_REF`.
