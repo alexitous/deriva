@@ -155,6 +155,7 @@ Se actualiza al cerrar cada tarea.
 - H0.8 — hecha y fusionada: render con suciedad, cuatro sondas HDR con paralaje y luminaria averiada (publicada). Pendiente: suelo de la sala oscuro, tinte verdoso junto a las taquillas, fusil más claro por la exposición 2, rótulos sin brillo
 - H2.7 — hecha y fusionada: recogidas, tienda en la consola, fusil inicial, apariciones lejanas (publicada). Pendiente: el coloso no cabe en las apariciones del oeste; `terminales` y `apariciones` de estacion.json están a mano y el generador del nivel no los escribe; la tienda se abre antes de la oleada 1
 - H1.9 — hecha y fusionada: arma y drones ajustados a la exposición nueva, LOD del reptador (178.000 triángulos con 15), máximo 3 luces (publicada). Pendiente: el fusil queda demasiado negro, la linterna aclara demasiado al dron
+- H2.3a (modelo del escupidor, Opus), H2.3b (modelo del coloso, Opus) — en curso
 - H1.1 — hecha y fusionada (sin conectar al juego)
 - H1.3 — hecha y fusionada (sin conectar al juego)
 - H1.8 — hecha y fusionada (sin conectar al juego)
